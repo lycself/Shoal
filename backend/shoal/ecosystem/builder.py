@@ -36,6 +36,7 @@ the macrobenthos temperature term uses the Boltzmann constant 8.617e-5 eV/K.
 from __future__ import annotations
 
 import copy
+import json
 from typing import Any
 
 from .. import yamlio
@@ -158,8 +159,37 @@ def build_fabm_yaml(spec: dict) -> Any:
     return cfg
 
 
+ERSEM_PRESETS = {"vijayakumaran2026": "ersem_vijayakumaran2026.json", "powley2026": "ersem_powley2026.json"}
+
+
+def _apply_ersem_preset(inst, name: str) -> None:
+    """Overlay a published ERSEM set-up (parameter values, removed instances) on Shoal's ERSEM template."""
+    if name not in ERSEM_PRESETS:
+        raise ValueError(f"未知的 ERSEM 参数集：{name}")
+    doc = json.loads((TEMPLATES / ERSEM_PRESETS[name]).read_text(encoding="utf-8"))
+    for key in doc.get("remove_instances", []):
+        if key in inst:
+            del inst[key]
+    for key, params in doc.get("parameters", {}).items():
+        if key in inst:
+            p = inst[key].setdefault("parameters", yamlio.cmap())
+            for k, v in params.items():
+                p[k] = v
+    for key, names in doc.get("remove_initialization", {}).items():
+        init = inst.get(key, {}).get("initialization") or {}
+        for k in names:
+            init.pop(k, None)
+    for key, values in doc.get("initialization", {}).items():
+        if key in inst:
+            init = inst[key].setdefault("initialization", yamlio.cmap())
+            for k, v in values.items():
+                init[k] = v
+
+
 def _apply_ltl(inst, host: Host, spec: dict) -> None:
     ltl = spec["ltl"]
+    if host.id == "ersem" and ltl.get("ersem_preset"):
+        _apply_ersem_preset(inst, str(ltl["ersem_preset"]))
     f = float(ltl.get("zoo_mortality_factor", 1.0))
     if f != 1.0:
         for name, par in host.zoo_mortality:
@@ -491,9 +521,11 @@ def _add_e2e_official(inst, host: Host, e2e: dict) -> None:
             coupling["mb"] = "MB/c"
         else:
             # the official fish always link a macrobenthos pool; without one, point it at the sediment
-            # and switch that diet item off
+            # and switch that diet item off — the preference too, because the official code adds
+            # prefF1MB1*mb to the total-food denominator of every diet item
             coupling["mb"] = _var(host.sed[0], "c")
             params["GrF1MB1"] = 0.0
+            params["prefF1MB1"] = 0.0
         if corrected:
             _official_corrections(host, params, coupling, CORRECTIONS_FISH)
         _official_user(params, user.get(name), OFFICIAL_KEYS["F"])

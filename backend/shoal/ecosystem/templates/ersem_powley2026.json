@@ -1,0 +1,69 @@
+{
+ "source": "Powley et al. (2026) Prog. Oceanogr. 243, 103701 — ERSEM set-up of the fabm-mizer test case (kernel/src/fabm-mizer/testcases/fabm-ersem-mizer.yaml)",
+ "note": "Parameter values of Powley et al.'s ERSEM that differ from Shoal's ERSEM template; ERSEM's own benthic fauna are kept (as in the paper). Not copied: B1 iswBlim (not in the pinned ERSEM), O2 ISWO2 (old spelling of iswO2, same value). Z4 suprey5 (=0 in the test case: the paper's two-way set-up drops mesozooplankton cannibalism) is left to Shoal's z4_cannibalism switch, so the baseline keeps it. bL2 is a different model type in the test case (its composition/remin parameters do not exist in Shoal's bL2) and is left as is. Alkalinity follows the paper: diagnosed from salinity (O3 iswtalk 2) plus biological alkalinity (iswbioalk 1, initial bioalk 0; no prognostic TA).",
+ "remove_instances": [],
+ "parameters": {
+  "R4": {
+   "iopABS": "1e-05",
+   "iopBBS": 1.6e-05
+  },
+  "R6": {
+   "iopABS": "1e-05",
+   "iopBBS": 1.6e-05,
+   "rm": 5.0
+  },
+  "R8": {
+   "iopABS": "1e-05",
+   "iopBBS": 1.6e-05,
+   "rm": 10.0
+  },
+  "B1": {
+   "sRP1R1": 0.01,
+   "sRP2R1": 0.0025,
+   "sRP3R1": 0.001
+  },
+  "pel_nit": {
+   "sN4N3": 0.5
+  },
+  "P1": {
+   "pu_ea": 0.2
+  },
+  "P2": {
+   "pu_ea": 0.2
+  },
+  "P3": {
+   "pu_ea": 0.2
+  },
+  "P4": {
+   "pu_ea": 0.2
+  },
+  "Z4": {
+   "sum": 1.0
+  },
+  "K5": {
+   "c0": "9e-05"
+  },
+  "H1": {
+   "c0": "1e-06",
+   "su2": "2e-05",
+   "su3": "2e-06"
+  },
+  "H2": {
+   "c0": "1e-06"
+  },
+  "O3": {
+   "iswtalk": 2,
+   "iswbioalk": 1
+  }
+ },
+ "initialization": {
+  "O3": {
+   "bioalk": 0.0
+  }
+ },
+ "remove_initialization": {
+  "O3": [
+   "TA"
+  ]
+ }
+}

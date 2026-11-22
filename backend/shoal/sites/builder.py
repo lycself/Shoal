@@ -237,10 +237,12 @@ def make_gotm_yaml(run_dir: Path, site_dir: Path, site: dict, sim: dict, host_in
     t["stop"] = f"{years[-1] + 1:04d}-01-01 00:00:00"
     t["dt"] = float(sim.get("dt", 1800.0))
     grid = g["grid"]
-    grid["nlev"] = int(sim.get("nlev", 83))
-    grid["method"] = "analytical"
-    grid["ddu"] = float(sim.get("ddu", 0.0))
-    grid["ddl"] = float(sim.get("ddl", 0.0))
+    # an imported setup keeps its own vertical grid (e.g. the ECOSMO E2E test case's file_sigma layers)
+    if site["kind"] != "imported" or str(grid.get("method", "analytical")) == "analytical":
+        grid["nlev"] = int(sim.get("nlev", 83))
+        grid["method"] = "analytical"
+        grid["ddu"] = float(sim.get("ddu", 0.0))
+        grid["ddl"] = float(sim.get("ddl", 0.0))
 
     if site["kind"] == "generated":
         woa = json.loads((site_dir / "woa.json").read_text())
@@ -303,7 +305,8 @@ def make_gotm_yaml(run_dir: Path, site_dir: Path, site: dict, sim: dict, host_in
     fb["use"] = True
     fb["yaml_file"] = "fabm.yaml"
     fb["repair_state"] = True
-    fb["freshwater_impact"] = False
+    if site["kind"] != "imported" or "freshwater_impact" not in fb:
+        fb["freshwater_impact"] = False
     inputs = yamlio.cmap()
     for name, value in host_inputs.items():
         inputs[name] = yamlio.cmap({"method": "constant", "constant_value": float(value)})
@@ -312,9 +315,13 @@ def make_gotm_yaml(run_dir: Path, site_dir: Path, site: dict, sim: dict, host_in
         rng = range(years[0], years[-1] + 1)
         tau = float(sim.get("relax_nut_days", 365.0)) * 86400.0
         for woa_var, (gotm_name, scale) in nutrient_inputs.items():
+            if woa_var not in woa:  # e.g. "dic": only imported set-ups ship a DIC climatology
+                continue
             fname = f"woa_{woa_var}.dat"
             _write_profiles(run_dir / fname, woa["depth"], woa[woa_var], rng, site["depth"], scale=scale)
             inputs[gotm_name] = yamlio.cmap({"method": "file", "file": fname, "relax_tau": tau})
+    if site["kind"] == "imported":
+        _imported_inputs(site_dir, inputs, host_inputs, nutrient_inputs)
     if inputs:
         fb["input"] = inputs
     elif "input" in fb:
@@ -342,6 +349,42 @@ def make_gotm_yaml(run_dir: Path, site_dir: Path, site: dict, sim: dict, host_in
         "forcing_map": {str(k): v for k, v in ymap.items()},
         "nlev": grid["nlev"], "dt": t["dt"],
     }
+
+
+NUTRIENT_FILE_KEYS = ("nitrate", "phosphate", "silicate", "oxygen", "dic")
+# file-name fragments that identify each relaxation quantity in an imported set-up
+NUTRIENT_FILE_ALIASES = {"tco2": "dic", "dic": "dic"}
+
+
+def _imported_inputs(site_dir: Path, inputs: dict, host_inputs: dict, nutrient_inputs: dict) -> None:
+    """Carry an imported setup's own FABM inputs over to the host being run.
+
+    The setup's input names belong to the model it was written for (ERSEM N3/n, ECOSMO LTL/no3, ...).
+    Constants the current host also uses keep the setup's value; nutrient relaxation files are recognised
+    by file name (nitrate.dat, ...) and re-attached to the current host's variable with Shoal's unit
+    conversion and the setup's own relaxation time scales.
+    """
+    case = ((yamlio.load(site_dir / "gotm.yaml").get("fabm") or {}).get("input")) or {}
+    for key, node in case.items():
+        if not isinstance(node, dict):
+            if key in host_inputs:
+                inputs[key] = yamlio.cmap({"method": "constant", "constant_value": float(node)})
+            continue
+        fname = Path(str(node.get("file") or "")).name.lower()
+        quantity = next((q for q in NUTRIENT_FILE_KEYS if q in fname), None) or \
+            next((q for k, q in NUTRIENT_FILE_ALIASES.items() if k in fname), None)
+        if node.get("method") != "file" or quantity is None or quantity not in nutrient_inputs:
+            continue
+        gotm_name, scale = nutrient_inputs[quantity]
+        f = Path(str(node["file"]))
+        f = f if f.is_absolute() else site_dir / f.name
+        out = yamlio.cmap({"method": "file", "file": str(f)})
+        if scale != 1.0:
+            out["scale_factor"] = float(scale)
+        for k in ("relax_tau", "relax_tau_bot", "relax_tau_surf"):
+            if k in node:
+                out[k] = float(node[k])
+        inputs[gotm_name] = out
 
 
 def _absolutize_files(node, base: Path) -> None:

@@ -1,0 +1,87 @@
+{
+ "source": "Vijayakumaran et al. (2026) ECOSMO E2E v2.0, Zenodo test case testcases/fabm.yaml_ersem (CC BY 4.0)",
+ "note": "Parameter values of the authors' ERSEM set-up that differ from Shoal's ERSEM template; ERSEM's own benthic fauna (Y2, Y3, Y4) are removed because the authors represent macrobenthos with the E2E module only. B1 iswBlim (bacterial nutrient-limitation switch of the older ERSEM the authors used) does not exist in the pinned ERSEM and is left out. Alkalinity follows the paper: diagnosed from salinity (O3 iswtalk 2) plus biological alkalinity (iswbioalk 1, initial bioalk 0; no prognostic TA).",
+ "remove_instances": [
+  "Y2",
+  "Y2_Q6_source",
+  "Y2_Q6_source_anaerobic",
+  "Y2_Q6_sink",
+  "Y3",
+  "Y3_Q6",
+  "Y4",
+  "Y4_Q6"
+ ],
+ "parameters": {
+  "R4": {
+   "iopABS": "1e-05",
+   "iopBBS": 1.6e-05
+  },
+  "R6": {
+   "iopABS": "1e-05",
+   "iopBBS": 1.6e-05,
+   "rm": 5.0
+  },
+  "R8": {
+   "iopABS": "1e-05",
+   "iopBBS": 1.6e-05,
+   "rm": 10.0
+  },
+  "B1": {
+   "sRP1R1": 0.01,
+   "sRP2R1": 0.0025,
+   "sRP3R1": 0.001
+  },
+  "pel_nit": {
+   "sN4N3": 0.5
+  },
+  "P1": {
+   "sum": 2.0,
+   "pu_ea": 0.2
+  },
+  "P2": {
+   "pu_ea": 0.2
+  },
+  "P3": {
+   "pu_ea": 0.2
+  },
+  "P4": {
+   "sum": 2.0,
+   "pu_ea": 0.2
+  },
+  "Z4": {
+   "sum": 1.0,
+   "sd": 0.005
+  },
+  "Z5": {
+   "sd": 0.005
+  },
+  "Z6": {
+   "sd": 0.02
+  },
+  "K5": {
+   "c0": "9e-05"
+  },
+  "H1": {
+   "c0": "1e-06",
+   "su2": "2e-05",
+   "su3": "2e-06"
+  },
+  "H2": {
+   "c0": "1e-06"
+  },
+  "O3": {
+   "iswtalk": 2,
+   "iswbioalk": 1
+  }
+ },
+ "initialization": {
+  "O3": {
+   "bioalk": 0.0
+  }
+ },
+ "remove_initialization": {
+  "O3": [
+   "TA"
+  ]
+ }
+}
