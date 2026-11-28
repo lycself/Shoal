@@ -16,6 +16,7 @@ from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from . import events, projects, results, yamlio
 from .config import FROZEN, REPO, kernel_info, load_settings, save_settings
+from .context import NoUserError, as_user, known_users, server_mode
 from .version import __version__
 from .ecosystem import builder, foodweb
 from .ecosystem.hosts import HOSTS, host_summary
@@ -41,6 +42,15 @@ async def _startup() -> None:
 
 def _recover_interrupted() -> None:
     """A restart kills background jobs: reset states that would otherwise stay 'building' / 'running' forever."""
+    for u in known_users():
+        with as_user(u):
+            try:
+                _recover_user()
+            except Exception as e:  # noqa: BLE001 - one broken user root must not stop the server
+                print(f"recover {u.id} failed:", e)
+
+
+def _recover_user() -> None:
     from .sites.builder import load_site
 
     for p in projects.list_projects():
@@ -63,14 +73,20 @@ def _recover_interrupted() -> None:
 
 
 def _seed_demo() -> None:
-    """First launch: create the offline demo project so the app is usable immediately."""
-    if projects.list_projects():
+    """First launch: create the offline demo project so the app is usable immediately (desktop; server users
+    get theirs when the account is created)."""
+    if server_mode() or projects.list_projects():
         return
     try:
         p = projects.create_project("离线演示：北海北部水柱", "offline_demo")
         get_runner().build_site(p["id"])
     except Exception as e:  # pragma: no cover
         print("seed demo failed:", e)
+
+
+@app.exception_handler(NoUserError)
+async def _no_user(_, exc: NoUserError):
+    return JSONResponse(status_code=401, content={"detail": str(exc) or "请先登录"})
 
 
 @app.exception_handler(KeyError)
@@ -108,12 +124,20 @@ def _active_jobs() -> int:
 def app_info() -> dict:
     from .desktop import state as desktop, updater
 
-    return {"version": __version__, "desktop": desktop.desktop, "frozen": FROZEN, "platform": updater.platform_key(),
-            "active_jobs": _active_jobs(), "update": updater.state()}
+    if server_mode():
+        return {"version": __version__, "mode": "server", "desktop": False, "frozen": FROZEN}
+    return {"version": __version__, "mode": "desktop", "desktop": desktop.desktop, "frozen": FROZEN,
+            "platform": updater.platform_key(), "active_jobs": _active_jobs(), "update": updater.state()}
+
+
+def _desktop_only() -> None:
+    if server_mode():
+        raise HTTPException(404, "Not Found")
 
 
 @app.post("/api/app/update/check")
 def app_update_check() -> dict:
+    _desktop_only()
     from .desktop import updater
 
     return updater.check()
@@ -121,6 +145,7 @@ def app_update_check() -> dict:
 
 @app.post("/api/app/update/install")
 def app_update_install() -> dict:
+    _desktop_only()
     from .desktop import state as desktop, updater
 
     n = _active_jobs()
@@ -133,6 +158,7 @@ def app_update_install() -> dict:
 
 @app.post("/api/app/update/dismiss")
 def app_update_dismiss() -> dict:
+    _desktop_only()
     from .desktop import updater
 
     updater.dismiss_result()
@@ -141,6 +167,7 @@ def app_update_dismiss() -> dict:
 
 @app.post("/api/app/quit")
 def app_quit(data: dict = Body(default={})) -> dict:
+    _desktop_only()
     from .desktop import state as desktop
 
     if not desktop.desktop:
@@ -314,7 +341,9 @@ def delete_experiment(pid: str, eid: str) -> dict:
 
 @app.post("/api/projects/{pid}/experiments/{eid}/run")
 def run_experiment(pid: str, eid: str, data: dict = Body(default={})) -> list:
-    exp = next(e for e in projects.list_experiments(pid) if e["id"] == eid)
+    exp = next((e for e in projects.list_experiments(pid) if e["id"] == eid), None)
+    if exp is None:
+        raise KeyError(f"实验不存在：{eid}")
     items = exp["items"]
     if data.get("only"):
         items = [i for i in items if i["config_id"] in data["only"]]

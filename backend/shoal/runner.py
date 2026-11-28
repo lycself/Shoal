@@ -23,7 +23,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from . import events, projects
-from .config import gotm_executable, gotm_popen_kwargs, load_settings
+from .context import as_user, current_user_or_none
+from .config import gotm_executable, gotm_popen_kwargs
 from .runs import prepare_run
 from .sites import builder as sites
 
@@ -48,6 +49,12 @@ class Job:
         self.finished: str | None = None
         self.proc: subprocess.Popen | None = None
         self.cancel_requested = False
+        # the user who started the job: workers run as this user (their own thread has no request context)
+        self.owner = current_user_or_none()
+
+    @property
+    def user_id(self) -> str | None:
+        return self.owner.id if self.owner else None
 
     def to_dict(self) -> dict:
         return {
@@ -62,11 +69,18 @@ class Runner:
     def __init__(self):
         self.jobs: dict[str, Job] = {}
         self.lock = threading.Lock()
-        n = int(load_settings().get("max_parallel_runs", 2))
+        from . import serversettings
+
+        n = int(serversettings.get("global_slots"))
         self.pool = ThreadPoolExecutor(max_workers=max(1, n), thread_name_prefix="gotm")
         self.io_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="io")
 
     # ------------------------------------------------------------ helpers
+    @staticmethod
+    def _as_owner(fn, job: "Job", *args) -> None:
+        with as_user(job.owner):
+            fn(job, *args)
+
     def _emit(self, job: Job) -> None:
         events.emit("job", job.to_dict())
 
@@ -119,7 +133,7 @@ class Runner:
         with self.lock:
             self.jobs[job.id] = job
         projects.update_project(pid, {"site_status": "building"})
-        self.io_pool.submit(self._site_worker, job)
+        self.io_pool.submit(self._as_owner, self._site_worker, job)
         self._emit(job)
         return job.to_dict()
 
@@ -204,7 +218,7 @@ class Runner:
                 self.jobs[job.id] = job
             run["job_id"] = job.id
             projects.write_run(pid, run)
-            self.pool.submit(self._run_worker, job, sim)
+            self.pool.submit(self._as_owner, self._run_worker, job, sim)
             self._emit(job)
             out.append(run)
         events.emit("runs", {"project": pid})

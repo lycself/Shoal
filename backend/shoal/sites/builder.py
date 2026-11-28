@@ -337,6 +337,7 @@ def make_gotm_yaml(run_dir: Path, site_dir: Path, site: dict, sim: dict, host_in
             "variables": [yamlio.cmap({"source": v}) for v in PHYSICS_OUTPUT + output_vars],
         })
     })
+    _relativize_files(g, run_dir)
     yamlio.dump(g, run_dir / "gotm.yaml")
     n_analysis = int(sim.get("years", len(years))) if sim.get("mode", "repeat") == "repeat" else len(years) - int(sim.get("spinup_years", 0))
     n_analysis = max(1, min(n_analysis, len(years)))
@@ -397,6 +398,25 @@ def _absolutize_files(node, base: Path) -> None:
     elif isinstance(node, list):
         for v in node:
             _absolutize_files(v, base)
+
+
+def _relativize_files(node, run_dir: Path) -> None:
+    """Forcing paths relative to the run directory, so a workspace can move (another user root, another disk,
+    a remote machine) without breaking existing runs. GOTM runs with cwd = run directory."""
+    import os
+
+    if isinstance(node, dict):
+        for k, v in node.items():
+            if k == "file" and isinstance(v, str) and v and Path(v).is_absolute():
+                try:
+                    node[k] = Path(os.path.relpath(v, run_dir)).as_posix()
+                except ValueError:  # another drive on Windows: keep it absolute
+                    pass
+            else:
+                _relativize_files(v, run_dir)
+    elif isinstance(node, list):
+        for v in node:
+            _relativize_files(v, run_dir)
 
 
 def _repeat_case_files(run_dir: Path, site_dir: Path, g, years: list[int], ymap: dict[int, int]) -> None:

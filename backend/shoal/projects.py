@@ -17,7 +17,8 @@ import shutil
 import uuid
 from pathlib import Path
 
-from .config import projects_dir
+from .config import projects_dir, trash_dir
+from .context import check_id
 from .ecosystem import builder
 
 PAPER1 = "Powley et al. (2026) Prog. Oceanogr. 243, 103701"
@@ -45,7 +46,7 @@ def _write(p: Path, data: dict) -> None:
 
 
 def project_dir(pid: str) -> Path:
-    d = projects_dir() / pid
+    d = projects_dir() / check_id(pid, "项目")
     if not d.is_dir() or not (d / "project.json").exists():
         raise KeyError(f"项目不存在：{pid}")
     return d
@@ -293,9 +294,7 @@ def update_project(pid: str, patch: dict) -> dict:
 
 def delete_project(pid: str) -> None:
     d = project_dir(pid)
-    trash = projects_dir().parent / "trash"
-    trash.mkdir(exist_ok=True)
-    shutil.move(str(d), str(trash / f"{pid}-{dt.datetime.now():%Y%m%d%H%M%S}"))
+    shutil.move(str(d), str(trash_dir() / f"{pid}-{dt.datetime.now():%Y%m%d%H%M%S}"))
 
 
 # configs
@@ -305,12 +304,15 @@ def list_configs(pid: str) -> list[dict]:
 
 
 def get_config(pid: str, cid: str) -> dict:
-    return _read(project_dir(pid) / "configs" / f"{cid}.json")
+    f = project_dir(pid) / "configs" / f"{check_id(cid, '配置')}.json"
+    if not f.exists():
+        raise KeyError(f"配置不存在：{cid}")
+    return _read(f)
 
 
 def save_config(pid: str, data: dict) -> dict:
     d = project_dir(pid) / "configs"
-    cid = data.get("id") or uuid.uuid4().hex[:8]
+    cid = check_id(data.get("id") or uuid.uuid4().hex[:8], "配置")
     old = {}
     if (d / f"{cid}.json").exists():
         old = _read(d / f"{cid}.json")
@@ -324,7 +326,7 @@ def save_config(pid: str, data: dict) -> dict:
 
 
 def delete_config(pid: str, cid: str) -> None:
-    (project_dir(pid) / "configs" / f"{cid}.json").unlink(missing_ok=True)
+    (project_dir(pid) / "configs" / f"{check_id(cid, '配置')}.json").unlink(missing_ok=True)
 
 
 # experiments
@@ -335,7 +337,7 @@ def list_experiments(pid: str) -> list[dict]:
 
 def save_experiment(pid: str, data: dict) -> dict:
     d = project_dir(pid) / "experiments"
-    eid = data.get("id") or uuid.uuid4().hex[:8]
+    eid = check_id(data.get("id") or uuid.uuid4().hex[:8], "实验")
     old = _read(d / f"{eid}.json") if (d / f"{eid}.json").exists() else {}
     e = {**old, **data, "id": eid}
     e.setdefault("created", _now())
@@ -344,7 +346,7 @@ def save_experiment(pid: str, data: dict) -> dict:
 
 
 def delete_experiment(pid: str, eid: str) -> None:
-    (project_dir(pid) / "experiments" / f"{eid}.json").unlink(missing_ok=True)
+    (project_dir(pid) / "experiments" / f"{check_id(eid, '实验')}.json").unlink(missing_ok=True)
 
 
 # runs
@@ -363,19 +365,29 @@ def list_runs(pid: str) -> list[dict]:
 
 
 def get_run(pid: str, rid: str) -> dict:
-    return _read(project_dir(pid) / "runs" / rid / "run.json")
+    f = run_dir(pid, rid) / "run.json"
+    if not f.exists():
+        raise KeyError(f"运行不存在：{rid}")
+    return _read(f)
 
 
 def run_dir(pid: str, rid: str) -> Path:
-    return project_dir(pid) / "runs" / rid
+    return project_dir(pid) / "runs" / check_id(rid, "运行")
 
 
 def write_run(pid: str, run: dict) -> None:
-    _write(project_dir(pid) / "runs" / run["id"] / "run.json", run)
+    _write(run_dir(pid, run["id"]) / "run.json", run)
 
 
-def delete_run(pid: str, rid: str) -> None:
-    shutil.rmtree(project_dir(pid) / "runs" / rid, ignore_errors=True)
+def delete_run(pid: str, rid: str, to_trash: bool = False) -> None:
+    """Delete a run; ``to_trash`` (CLI / MCP) moves it to the trash instead, where it can be restored."""
+    d = run_dir(pid, rid)
+    if not d.exists():
+        return
+    if to_trash:
+        shutil.move(str(d), str(trash_dir() / f"{pid}--run-{rid}-{dt.datetime.now():%Y%m%d%H%M%S}"))
+    else:
+        shutil.rmtree(d, ignore_errors=True)
 
 
 # ------------------------------------------------------------- parameter scans

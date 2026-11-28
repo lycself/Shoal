@@ -17,6 +17,7 @@ from pathlib import Path
 
 from .. import events, projects, results
 from ..config import REPO, load_settings
+from ..context import as_user, current_user_or_none
 from ..ecosystem import builder
 from ..ecosystem.hosts import HOSTS, host_summary
 
@@ -195,7 +196,13 @@ def start_chat(data: dict) -> dict:
     if ctx:
         text += "\n\n[界面上下文] " + json.dumps(ctx, ensure_ascii=False)
     msgs.append({"role": "user", "content": text})
-    threading.Thread(target=_loop, args=(conv,), daemon=True).start()
+    owner = current_user_or_none()
+
+    def run() -> None:
+        with as_user(owner):
+            _loop(conv)
+
+    threading.Thread(target=run, daemon=True).start()
     return {"conv": conv}
 
 

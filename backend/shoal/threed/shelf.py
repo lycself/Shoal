@@ -22,6 +22,7 @@ from pathlib import Path
 import numpy as np
 
 from .. import events, projects, yamlio
+from ..context import as_user, check_id, current_user_or_none
 from ..config import gotm_executable, kernel_env
 from ..data import sources
 from ..ecosystem import builder
@@ -162,7 +163,10 @@ def list_studies(pid: str) -> list[dict]:
 
 
 def get_study(pid: str, sid: str) -> dict:
-    study = json.loads((shelf_dir(pid) / sid / "study.json").read_text())
+    f = shelf_dir(pid) / check_id(sid, "陆架研究") / "study.json"
+    if not f.exists():
+        raise KeyError(f"陆架研究不存在：{sid}")
+    study = json.loads(f.read_text())
     if study.get("status") == "done":
         # records finished before errors were cleared on completion may still carry a stale message
         study.pop("error", None)
@@ -171,7 +175,7 @@ def get_study(pid: str, sid: str) -> dict:
 
 
 def save_study(pid: str, study: dict) -> None:
-    d = shelf_dir(pid) / study["id"]
+    d = shelf_dir(pid) / check_id(study["id"], "陆架研究")
     d.mkdir(exist_ok=True)
     (d / "study.json").write_text(json.dumps(study, ensure_ascii=False, indent=1))
 
@@ -194,7 +198,7 @@ def create_study(pid: str, data: dict) -> dict:
 
 
 def delete_study(pid: str, sid: str) -> None:
-    shutil.rmtree(shelf_dir(pid) / sid, ignore_errors=True)
+    shutil.rmtree(shelf_dir(pid) / check_id(sid, "陆架研究"), ignore_errors=True)
 
 
 # --------------------------------------------------------------- running
@@ -203,6 +207,7 @@ class ShelfJob:
         from ..runner import Job
 
         self.runner = runner
+        self.owner = current_user_or_none()
         self.job = Job("shelf", pid, f"陆架集合：{get_study(pid, sid)['name']}", study_id=sid)
         self.pid, self.sid = pid, sid
         # rerun just these configs (e.g. after changing one), keeping the other configs' results
@@ -221,6 +226,10 @@ class ShelfJob:
         self.runner._emit(self.job)
 
     def run(self) -> None:
+        with as_user(self.owner):
+            self._run()
+
+    def _run(self) -> None:
         job = self.job
         job.status = "running"
         job.started = _now()
@@ -367,7 +376,7 @@ def _column_metrics(rdir: Path, run: dict) -> dict:
 
 
 def study_results(pid: str, sid: str) -> dict:
-    d = shelf_dir(pid) / sid
+    d = shelf_dir(pid) / check_id(sid, "陆架研究")
     out = []
     from ..results import ZOO_NAMES
 
