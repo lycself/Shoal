@@ -140,6 +140,12 @@ class Runner:
             if job.user_id == user_id and (job.status == "queued" or not queued_only or job.kind == "shelf"):
                 self.cancel(job.id, check_owner=False)
 
+    def cancel_for(self, pid: str, rid: str | None = None) -> None:
+        """Before a run (or a whole project) goes to the trash: stop its queued / running jobs."""
+        for job in self.active_for_project(pid):
+            if rid is None or job.meta.get("run_id") == rid:
+                self.cancel(job.id)
+
     def active_for_project(self, pid: str) -> list[Job]:
         with self.lock:
             return [j for j in self.jobs.values() if j.project == pid and j.status in ("queued", "running") and self._mine(j)]
@@ -151,13 +157,7 @@ class Runner:
         job.cancel_requested = True
         self.scheduler.cancel_queued(job.id)
         if job.proc and job.proc.poll() is None:
-            try:
-                if os.name == "nt":
-                    job.proc.terminate()  # gotm.exe has no children; TerminateProcess is enough
-                else:
-                    os.killpg(os.getpgid(job.proc.pid), signal.SIGTERM)
-            except Exception:
-                job.proc.terminate()
+            _terminate(job.proc)
         if job.status == "queued":
             job.status = "cancelled"
             job.finished = _now()
@@ -279,7 +279,7 @@ class Runner:
         with self.lock:
             self.jobs[job.id] = job
         self._persist(job, {"sim": sim})
-        self.scheduler.submit(job.owner, lambda: self._run_worker(job, sim), job.id, job.label)
+        self.scheduler.submit(job.owner, lambda: self._run_worker(job, sim), job.id, job.label, priority=0)
         self._emit(job)
 
     def _update_run_record(self, job: Job, **fields) -> None:
@@ -307,6 +307,8 @@ class Runner:
             d = projects.project_dir(pid)
             site = sites.load_site(d / "site")
             info = prepare_run(rdir, d / "site", site, sim, run["spec"])
+            if job.cancel_requested:  # cancelled while the configuration was being prepared
+                raise _Cancelled()
             self._update_run_record(job, status="running", started=job.started, timing=info["timing"], n_output=info["n_output"])
             total_days = (dt.date.fromisoformat(info["timing"]["stop"][:10]) - dt.date.fromisoformat(info["timing"]["start"][:10])).days
             exe = str(gotm_executable())
@@ -318,6 +320,8 @@ class Runner:
                 last_emit = 0.0
                 while job.proc.poll() is None:
                     time.sleep(1.0)
+                    if job.cancel_requested:  # a cancel that raced the process start
+                        _terminate(job.proc)
                     days = _nc_days(rdir / "result.nc")
                     if days is not None and total_days > 0:
                         job.progress = min(0.999, days / total_days)
@@ -336,6 +340,8 @@ class Runner:
                 job.status = "done"
                 job.progress = 1.0
                 job.message = "完成"
+        except _Cancelled:
+            job.status = "cancelled"
         except Exception as e:
             job.status = "failed"
             job.error = str(e)
@@ -377,10 +383,28 @@ class Runner:
                     db.run("UPDATE jobs SET status = 'cancelled', finished = ? WHERE id = ?", (_now(), r["id"]))
                     continue
                 if run.get("status") != "queued":
+                    db.run("UPDATE jobs SET status = 'cancelled', finished = ? WHERE id = ?", (_now(), r["id"]))
                     continue
                 job = Job("run", r["project"], r["label"], **meta)
                 job.id, job.created, job.owner = r["id"], r["created"], owner
                 self._enqueue_run(job, spec.get("sim") or run.get("simulation") or {})
+
+
+class _Cancelled(Exception):
+    pass
+
+
+def _terminate(proc: subprocess.Popen) -> None:
+    try:
+        if os.name == "nt":
+            proc.terminate()  # gotm.exe has no children; TerminateProcess is enough
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except Exception:  # noqa: BLE001
+        try:
+            proc.terminate()
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _owner_for(user_id: str | None) -> User | None:

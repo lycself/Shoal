@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import re
 import shutil
 import uuid
@@ -294,7 +295,9 @@ def update_project(pid: str, patch: dict) -> dict:
 
 def delete_project(pid: str) -> None:
     d = project_dir(pid)
-    shutil.move(str(d), str(trash_dir() / f"{pid}-{dt.datetime.now():%Y%m%d%H%M%S}"))
+    dst = trash_dir() / f"{pid}-{dt.datetime.now():%Y%m%d%H%M%S}"
+    shutil.move(str(d), str(dst))
+    os.utime(dst)  # the trash keeps things N days from deletion, not from their last edit
 
 
 # configs
@@ -385,7 +388,9 @@ def delete_run(pid: str, rid: str, to_trash: bool = False) -> None:
     if not d.exists():
         return
     if to_trash:
-        shutil.move(str(d), str(trash_dir() / f"{pid}--run-{rid}-{dt.datetime.now():%Y%m%d%H%M%S}"))
+        dst = trash_dir() / f"{pid}--run-{rid}-{dt.datetime.now():%Y%m%d%H%M%S}"
+        shutil.move(str(d), str(dst))
+        os.utime(dst)
     else:
         shutil.rmtree(d, ignore_errors=True)
 

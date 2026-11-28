@@ -54,6 +54,14 @@ class Client:
         return {"Authorization": f"Bearer {tok}"} if tok and self.prof.get("mode") != "desktop" else {}
 
     def _refresh(self) -> bool:
+        # another shoal process may already have rotated the refresh token: never send a stale one (the server
+        # treats a refresh token used twice as stolen and revokes the authorization)
+        if self.reload:
+            fresh = self.reload()
+            if fresh.get("refresh_token") and fresh.get("refresh_token") != self.prof.get("refresh_token"):
+                self.prof.update({k: fresh[k] for k in ("access_token", "refresh_token", "expires_at") if k in fresh})
+                if time.time() < float(self.prof.get("expires_at") or 0):
+                    return True
         rt = self.prof.get("refresh_token")
         if not rt:
             return False
@@ -110,7 +118,12 @@ class Client:
             with self.http.stream("GET", url, params=params, headers={**self._headers(), **headers}) as r:
                 if r.status_code == 401 and attempt == 0 and self._refresh():
                     continue
-                if r.status_code == 416:  # already complete
+                if r.status_code == 416:
+                    # the partial file is not a prefix of the server's file any more: start over once
+                    part.unlink(missing_ok=True)
+                    if attempt == 0:
+                        have, headers = 0, {}
+                        continue
                     break
                 if r.status_code >= 400:
                     r.read()

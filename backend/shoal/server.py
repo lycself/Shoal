@@ -28,7 +28,7 @@ from .api_v1 import install_router, router as api_v1_router
 from .mcp import router as mcp_router
 from .oauth import grant_run_guard, router as oauth_router
 from .runner import get_runner, run_guards
-from .scheduler import heavy
+from .scheduler import Busy, heavy
 from . import storage
 from .threed import resources, shelf
 
@@ -91,8 +91,8 @@ def _recover_user() -> None:
             projects._write(d / "project.json", proj)
         live = {j.id for j in get_runner().active()}
         for r in projects.list_runs(p["id"]):
-            if r.get("status") == "queued" and r.get("job_id") in live:
-                continue  # put back in the queue by Runner.recover()
+            if r.get("job_id") in live:
+                continue  # put back in the queue by Runner.recover() (it may already have started)
             if r.get("status") in ("running", "queued"):
                 r["status"] = "failed"
                 r["error"] = "后端重启，运行被中断，请重新运行"
@@ -140,6 +140,11 @@ def _seed_demo() -> None:
         get_runner().build_site(p["id"])
     except Exception as e:  # pragma: no cover
         print("seed demo failed:", e)
+
+
+@app.exception_handler(Busy)
+async def _busy(_, exc: Busy):
+    return JSONResponse(status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "15"})
 
 
 @app.exception_handler(RateLimited)
@@ -361,6 +366,8 @@ async def upload_import(request: Request, name: str = "") -> dict:
 
 @app.delete("/api/projects/{pid}")
 def delete_project(pid: str) -> dict:
+    projects.project_dir(pid)
+    get_runner().cancel_for(pid)
     projects.delete_project(pid)
     _rescan()
     return {"ok": True}
@@ -514,6 +521,8 @@ def patch_run(pid: str, rid: str, data: dict = Body(...)) -> dict:
 
 @app.delete("/api/projects/{pid}/runs/{rid}")
 def delete_run(pid: str, rid: str) -> dict:
+    projects.run_dir(pid, rid)
+    get_runner().cancel_for(pid, rid)
     projects.delete_run(pid, rid)
     _rescan()
     return {"ok": True}
@@ -666,7 +675,11 @@ def list_jobs() -> list:
 
 @app.post("/api/jobs/{jid}/cancel")
 def cancel_job(jid: str) -> dict:
-    get_runner().cancel(jid)
+    try:
+        get_runner().cancel(jid)
+    except KeyError:
+        if server_mode():
+            raise  # another user's (or no) job: 404
     return {"ok": True}
 
 

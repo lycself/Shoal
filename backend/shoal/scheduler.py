@@ -83,6 +83,7 @@ class Unit:
     fn: Callable[[], object]
     job_id: str | None = None
     label: str = ""
+    priority: int = 0  # within one user's queue: 0 = a single run, 1 = a shelf column (bulk work goes last)
     submitted: float = field(default_factory=time.time)
     future: Future = field(default_factory=Future)
     started: float | None = None
@@ -141,12 +142,13 @@ class Scheduler:
             else:
                 cap = p.get("run_cap")
             out.append(Demand(uid, len(q) + len(r), float(p.get("weight") or s["default_weight"]), cap,
-                              int(p.get("pinned_slots") or 0), q[0].submitted if q else time.time()))
+                              int(p.get("pinned_slots") or 0), min(u.submitted for u in q) if q else time.time()))
         return out
 
     # --- queue operations
-    def submit(self, owner: User | None, fn: Callable[[], object], job_id: str | None = None, label: str = "") -> Future:
-        u = Unit(owner, fn, job_id, label)
+    def submit(self, owner: User | None, fn: Callable[[], object], job_id: str | None = None, label: str = "",
+               priority: int = 0) -> Future:
+        u = Unit(owner, fn, job_id, label, priority)
         with self.lock:
             self.queues[u.user_id].append(u)
         self.kick()
@@ -160,6 +162,8 @@ class Scheduler:
                 for u in [u for u in q if u.job_id == job_id]:
                     q.remove(u)
                     u.future.cancel()
+                    # cancel() alone never wakes as_completed(); this does (a cancelled shelf study would hang)
+                    u.future.set_running_or_notify_cancel()
                     n += 1
         if n:
             self.kick()
@@ -177,7 +181,9 @@ class Scheduler:
                 uid = pick(int(s["global_slots"]), self.demands(s), s["compute_mode"], running, queued)
                 if uid is None:
                     return
-                unit = self.queues[uid].popleft()
+                q = self.queues[uid]
+                unit = min(q, key=lambda u: (u.priority, u.submitted))
+                q.remove(unit)
                 if not unit.future.set_running_or_notify_cancel():
                     continue
                 unit.started = time.time()
@@ -242,7 +248,7 @@ class Scheduler:
     def queue_info(self, user_id: str) -> dict[str, dict]:
         """Position and estimated wait of each of the user's queued units, keyed by job id."""
         with self.lock:
-            q = list(self.queues.get(user_id) or ())
+            q = sorted(self.queues.get(user_id) or (), key=lambda u: (u.priority, u.submitted))
             st = self.user_status(user_id)
             share = max(1, st["share"] or 1)
             avg = self.avg_duration()
@@ -300,16 +306,22 @@ class _AnalysisGate:
 ANALYSIS = _AnalysisGate()
 
 
+class Busy(RuntimeError):
+    """Answered with 503 + Retry-After."""
+
+
 def heavy(fn):
-    """Decorator for endpoints that read large result files: at most N of them run at once."""
+    """Decorator for endpoints that read large result files: at most N of them run at once (server mode)."""
     import functools
 
     @functools.wraps(fn)
     def wrapper(*a, **kw):
+        if not server_mode():  # one user on their own computer: no gate, as before
+            return fn(*a, **kw)
         sem = ANALYSIS._get()  # released on the same semaphore even if the setting changes meanwhile
-        # waiting holds one of the web server's worker threads: give up after a minute instead of piling up
-        if not sem.acquire(timeout=60):
-            raise RuntimeError("服务器繁忙：有很多结果分析在排队，请过一会儿再试")
+        # waiting holds one of the web server's worker threads: give up soon instead of piling up
+        if not sem.acquire(timeout=20):
+            raise Busy("服务器繁忙：有很多结果分析在排队，请过一会儿再试")
         try:
             return fn(*a, **kw)
         finally:

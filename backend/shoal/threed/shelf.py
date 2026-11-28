@@ -292,8 +292,16 @@ class ShelfJob:
                     rdir.mkdir(exist_ok=True)
                     shutil.copy2(tmpl_dir / "fabm.yaml", rdir / "fabm.yaml")
                     timing = sites.make_gotm_yaml(rdir, cdir, site, sim, host.fabm_inputs, host.nutrient_inputs, out_vars)
-                    # a column finished earlier with exactly this set-up (e.g. before a restart) is not run again
-                    digest = hashlib.sha256((rdir / "gotm.yaml").read_bytes() + (rdir / "fabm.yaml").read_bytes()).hexdigest()
+                    # a column finished earlier with exactly this set-up (e.g. before a restart) is not run again:
+                    # the digest covers every input file of the run and of the column, and the GOTM binary
+                    h = hashlib.sha256()
+                    for f in sorted(rdir.iterdir()) + sorted(cdir.glob("*.*")):
+                        if f.is_file() and f.name not in ("result.nc", "gotm.log", ".done", "restart.nc"):
+                            h.update(f.name.encode())
+                            h.update(f.read_bytes())
+                    st_exe = Path(exe).stat()
+                    h.update(f"{st_exe.st_size}:{st_exe.st_mtime_ns}".encode())
+                    digest = h.hexdigest()
                     marker = rdir / ".done"
                     if not (marker.exists() and marker.read_text() == digest and (rdir / "result.nc").exists()):
                         import subprocess
@@ -311,7 +319,7 @@ class ShelfJob:
                     return {"i": p["i"], **_column_metrics(rdir, {"spec": spec, "timing": timing})}
 
                 # each column is a unit in the shared scheduler, so a big study takes its fair share of slots only
-                futs = [self.runner.scheduler.submit(self.owner, (lambda it=it: one(it)), job.id, cfg["name"]) for it in valid]
+                futs = [self.runner.scheduler.submit(self.owner, (lambda it=it: one(it)), job.id, cfg["name"], priority=1) for it in valid]
                 for fut in as_completed(futs):
                     if job.cancel_requested:
                         break

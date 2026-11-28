@@ -418,8 +418,8 @@ def set_allocation(user_id: str, data: dict, admin_id: str | None) -> dict:
                     v = typ(v)
                 except (TypeError, ValueError):
                     raise ValueError(f"{k} 的取值无效") from None
-                if v < 0 or (k == "weight" and v == 0):
-                    raise ValueError(f"{k} 必须为正数")
+                if v < 0 or (v == 0 and k != "pinned_slots"):
+                    raise ValueError({"quota_gb": "配额", "run_cap": "并行上限", "weight": "权重"}.get(k, k) + "必须大于 0（留空表示用默认值）")
             sets.append(f"{k} = ?")
             vals.append(v)
     if sets:

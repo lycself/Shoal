@@ -20,7 +20,7 @@ from pathlib import Path
 from fastapi import APIRouter, Body, HTTPException, Request
 from fastapi.responses import FileResponse, PlainTextResponse
 
-from . import oauth, ops, projects
+from . import oauth, ops, projects, storage
 from .config import user_tmp_dir, workspace
 from .context import as_user, current_user, server_mode
 from .scheduler import heavy
@@ -204,14 +204,25 @@ def _parse_time(spec: str) -> tuple[str, str] | None:
     m = re.fullmatch(r"(\d{4})(?:-(\d\d)(?:-(\d\d))?)?:(\d{4})(?:-(\d\d)(?:-(\d\d))?)?", s)
     if not m:
         raise ValueError("时段的写法：2015:2017 或 2015-03-01:2015-09-30")
+    import calendar
+
     y0, m0, d0, y1, m1, d1 = m.groups()
     start = f"{y0}-{m0 or '01'}-{d0 or '01'}"
     if d1:
         end = f"{y1}-{m1}-{d1}"
     elif m1:
-        end = f"{y1}-{m1}-31"
+        if not 1 <= int(m1) <= 12:
+            raise ValueError("月份应在 01 到 12 之间")
+        end = f"{y1}-{m1}-{calendar.monthrange(int(y1), int(m1))[1]:02d}"
     else:
         end = f"{y1}-12-31"
+    import datetime as _dt
+
+    try:
+        if _dt.date.fromisoformat(start) > _dt.date.fromisoformat(end):
+            raise ValueError("时段的开始晚于结束")
+    except ValueError as e:
+        raise ValueError(f"时段无效：{s}（{e}）") from None
     return start, end
 
 
@@ -219,13 +230,18 @@ def _subset_file(pid: str, rid: str, vars_: list[str], time_spec: str) -> tuple[
     src = projects.run_dir(pid, rid) / "result.nc"
     if not src.exists():
         raise KeyError("这个运行还没有结果文件")
+    status = projects.get_run(pid, rid).get("status")
+    if status in ("queued", "running"):
+        # the file is still being written: a download (or a resumed one) would not be a consistent file
+        raise HTTPException(409, "这个运行还没有结束，结束后再下载")
     if not vars_ and not time_spec:
         return src, f"{rid}.nc"
     window = _parse_time(time_spec)
     key = hashlib.sha256(f"{pid}/{rid}/{','.join(sorted(vars_))}/{time_spec}/{src.stat().st_mtime}".encode()).hexdigest()[:16]
     out = user_tmp_dir() / f"{rid}-{key}.nc"
-    if not out.exists():
-        out = _make_subset(src, out, vars_, window)
+    with storage.cache_key_lock(out):  # two identical requests: the second one waits and reuses the file
+        if not out.exists():
+            out = _make_subset(src, out, vars_, window)
     suffix = ("-" + "_".join(vars_[:4]) if vars_ else "") + (f"-{time_spec.replace(':', '-')}" if time_spec else "")
     return out, f"{rid}{suffix}.nc"
 
@@ -249,7 +265,7 @@ def _make_subset(src: Path, out: Path, vars_: list[str], window) -> Path:
                 ds = ds[[v for v in ds.data_vars if v in keep]]
             if window and "time" in ds.dims:
                 ds = ds.sel(time=slice(*window))
-            tmp = out.with_suffix(".tmp.nc")
+            tmp = out.with_name(f".{out.stem}.{secrets.token_hex(4)}.tmp.nc")
             ds.load().to_netcdf(tmp)
         finally:
             ds.close()

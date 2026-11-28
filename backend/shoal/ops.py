@@ -405,7 +405,11 @@ def update_config(project_id: str, config_id: str, spec_patch: dict, name: str |
 @tool("delete_runs", "删除运行（移到回收站，可恢复）", scope="write", assistant=False,
       properties={"project_id": PID, "run_ids": RID_LIST}, required=("project_id", "run_ids"))
 def delete_runs(project_id: str, run_ids: list[str]) -> dict:
+    from .runner import get_runner
+
     for rid in run_ids:
+        projects.run_dir(project_id, rid)
+        get_runner().cancel_for(project_id, rid)
         projects.delete_run(project_id, rid, to_trash=True)
     events.emit("runs", {"project": project_id})
     return {"deleted": run_ids, "note": "已移到回收站"}
@@ -413,6 +417,10 @@ def delete_runs(project_id: str, run_ids: list[str]) -> dict:
 
 @tool("delete_project", "删除项目（移到回收站，可恢复）", scope="write", assistant=False, properties={"project_id": PID}, required=("project_id",))
 def delete_project(project_id: str) -> dict:
+    from .runner import get_runner
+
+    projects.project_dir(project_id)
+    get_runner().cancel_for(project_id)
     projects.delete_project(project_id)
     return {"deleted": project_id, "note": "已移到回收站"}
 

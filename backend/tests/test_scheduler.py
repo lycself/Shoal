@@ -125,6 +125,50 @@ class Dispatch(unittest.TestCase):
             f.result(timeout=10)
 
 
+class CancelAndPriority(Dispatch):
+    def test_cancel_wakes_as_completed(self):
+        from concurrent.futures import as_completed
+
+        from shoal import serversettings
+
+        serversettings.update({"global_slots": 1, "compute_mode": "dynamic"})
+        s = scheduler.Scheduler()
+        gate = threading.Event()
+        u = User("d")
+        blocker = s.submit(u, lambda: gate.wait(5), "other")
+        queued = [s.submit(u, lambda: None, "study") for _ in range(3)]
+        time.sleep(0.1)
+        done = []
+        t = threading.Thread(target=lambda: done.extend(as_completed(queued)))
+        t.start()
+        s.cancel_queued("study")
+        t.join(2)
+        self.assertFalse(t.is_alive(), "as_completed still waiting after cancel")
+        self.assertEqual(len(done), 3)
+        gate.set()
+        blocker.result(5)
+
+    def test_runs_before_shelf_columns(self):
+        from shoal import serversettings
+
+        serversettings.update({"global_slots": 1, "compute_mode": "dynamic"})
+        s = scheduler.Scheduler()
+        gate = threading.Event()
+        order = []
+        u = User("e")
+        s.submit(u, lambda: gate.wait(5), "first")
+        for i in range(3):
+            s.submit(u, lambda i=i: order.append(f"col{i}"), "study", priority=1)
+        s.submit(u, lambda: order.append("run"), "run1", priority=0)
+        time.sleep(0.1)
+        gate.set()
+        for _ in range(50):
+            if len(order) == 4:
+                break
+            time.sleep(0.05)
+        self.assertEqual(order[0], "run")
+
+
 class Recovery(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory(prefix="shoal-rec-", ignore_cleanup_errors=True)

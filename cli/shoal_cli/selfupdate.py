@@ -76,7 +76,11 @@ def self_update(a) -> int:
         shutil.move(str(inner), str(new))
         shutil.rmtree(old, ignore_errors=True)
         os.replace(d, old)
-        os.replace(new, d)
+        try:
+            os.replace(new, d)
+        except OSError:
+            os.replace(old, d)  # put the working version back
+            raise
         shutil.rmtree(old, ignore_errors=True)
         shutil.rmtree(tmp, ignore_errors=True)
         print(f"✓ 已升级到 {ver}")

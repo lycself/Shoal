@@ -196,10 +196,12 @@ def estimate_run_bytes(pid: str, sim: dict, config_ids: list[str] | None = None)
 
 
 def _queued_estimate(user_id: str, per_run: int) -> int:
+    """Results the user's queued 1D runs will add (running ones are already partly in the usage scan; shelf
+    columns are small and counted by the shelf estimate when the study starts)."""
     from .runner import get_runner
 
-    st = get_runner().user_status(user_id)
-    return (st["queued"] + st["running"]) * per_run
+    n = sum(1 for j in get_runner().active() if j.user_id == user_id and j.kind == "run" and j.status == "queued")
+    return n * per_run
 
 
 def check_room(extra_bytes: int, what: str = "这次提交") -> None:

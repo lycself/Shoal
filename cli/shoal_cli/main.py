@@ -68,18 +68,19 @@ def client(a) -> Client:
 
 
 def resolve(items: list[dict], ref: str, what: str, keys=("id",), names=("name",)) -> dict:
+    """Exact id / key, then exact name, then a unique id prefix, then a unique name prefix."""
     ref_l = ref.lower()
     for k in keys:
         hit = [i for i in items if str(i.get(k) or "") == ref]
         if len(hit) == 1:
             return hit[0]
-    hit = [i for i in items if str(i.get("id", "")).startswith(ref)]
-    if len(hit) == 1:
-        return hit[0]
     for n in names:
         exact = [i for i in items if str(i.get(n) or "").lower() == ref_l]
         if len(exact) == 1:
             return exact[0]
+    hit = [i for i in items if str(i.get("id", "")).startswith(ref)]
+    if len(hit) == 1:
+        return hit[0]
     pre = [i for i in items if any(str(i.get(n) or "").lower().startswith(ref_l) for n in names)]
     if len(pre) == 1:
         return pre[0]
@@ -554,7 +555,7 @@ def main(argv: list[str] | None = None) -> None:
     JSON_OUT = bool(a.json)
     if not getattr(a, "fn", None):
         ap.print_help()
-        sys.exit(0)
+        sys.exit(0 if not (argv if argv is not None else sys.argv[1:]) else 2)
     for name, attr in (("projects", "projects_cmd"), ("configs", "configs_cmd"), ("runs", "runs_cmd"), ("config", "config_cmd")):
         if a.cmd == name and not getattr(a, attr, None):
             if name in ("projects", "config"):

@@ -213,9 +213,8 @@ def expired(s: str | None) -> bool:
 def _connect(path: Path) -> sqlite3.Connection:
     conn = sqlite3.connect(str(path), timeout=30, isolation_level=None, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL")
+    conn.execute("PRAGMA busy_timeout=30000")  # first, so the pragmas below wait instead of failing
     conn.execute("PRAGMA foreign_keys=ON")
-    conn.execute("PRAGMA busy_timeout=30000")
     conn.execute("PRAGMA synchronous=NORMAL")
     return conn
 
@@ -240,6 +239,9 @@ def conn() -> sqlite3.Connection:
 
 
 def migrate(c: sqlite3.Connection) -> None:
+    # WAL is a property of the database file: set once here (under the migration lock), not on every connect,
+    # where several threads opening a new database at once could collide ("database is locked")
+    c.execute("PRAGMA journal_mode=WAL")
     c.execute("CREATE TABLE IF NOT EXISTS schema_version (version INTEGER NOT NULL)")
     row = c.execute("SELECT version FROM schema_version").fetchone()
     version = row[0] if row else 0

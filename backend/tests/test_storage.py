@@ -103,6 +103,28 @@ class Trash(Base):
             self.assertEqual(storage.list_trash(), [])
 
 
+class TrashDates(Base):
+    def test_old_project_deleted_today_is_kept(self):
+        with as_user(self.user):
+            p = projects.create_project("老项目", "blank")
+            d = projects.project_dir(p["id"])
+            old = time.time() - 90 * 86400
+            os.utime(d, (old, old))  # last edited three months ago
+            projects.delete_project(p["id"])
+        self.assertEqual(storage.purge_trash(self.user, 30), 0)
+
+
+class TimeWindows(unittest.TestCase):
+    def test_month_windows(self):
+        from shoal.api_v1 import _parse_time
+
+        self.assertEqual(_parse_time("2015-01:2015-04"), ("2015-01-01", "2015-04-30"))
+        self.assertEqual(_parse_time("2016-02:2016-02"), ("2016-02-01", "2016-02-29"))
+        self.assertEqual(_parse_time("2015:2017"), ("2015-01-01", "2017-12-31"))
+        with self.assertRaises(ValueError):
+            _parse_time("2015-13:2016-01")
+
+
 class Cache(unittest.TestCase):
     def test_atomic_write(self):
         d = Path(tempfile.mkdtemp())
