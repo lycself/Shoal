@@ -24,6 +24,7 @@ from .auth import accounts
 from .auth.ratelimit import RateLimited
 from .auth.web import AuthMiddleware, rate_limited_response, router as auth_router
 from .runner import get_runner
+from .scheduler import heavy
 from .threed import resources, shelf
 
 app = FastAPI(title="Shoal", version=__version__)
@@ -41,7 +42,7 @@ app.include_router(auth_router)
 @app.on_event("startup")
 async def _startup() -> None:
     events.bind_loop(asyncio.get_running_loop())
-    get_runner()
+    get_runner().recover()
     _recover_interrupted()
     _seed_demo()
 
@@ -65,7 +66,10 @@ def _recover_user() -> None:
             proj = projects._read(d / "project.json")
             proj["site_status"] = "ready" if load_site(d / "site") else "missing"
             projects._write(d / "project.json", proj)
+        live = {j.id for j in get_runner().active()}
         for r in projects.list_runs(p["id"]):
+            if r.get("status") == "queued" and r.get("job_id") in live:
+                continue  # put back in the queue by Runner.recover()
             if r.get("status") in ("running", "queued"):
                 r["status"] = "failed"
                 r["error"] = "后端重启，运行被中断，请重新运行"
@@ -98,6 +102,7 @@ def _seed_user_demo(user: dict) -> None:
 
 
 accounts.on_user_created.append(_seed_user_demo)
+accounts.on_user_disabled.append(lambda uid: get_runner().cancel_user(uid))
 
 
 def _seed_demo() -> None:
@@ -165,7 +170,8 @@ def app_info() -> dict:
     from .desktop import state as desktop, updater
 
     if server_mode():
-        return {"version": __version__, "mode": "server", "desktop": False, "frozen": FROZEN}
+        return {"version": __version__, "mode": "server", "desktop": False, "frozen": FROZEN, "platform": "server",
+                "active_jobs": 0, "update": {"phase": "idle"}}
     return {"version": __version__, "mode": "desktop", "desktop": desktop.desktop, "frozen": FROZEN,
             "platform": updater.platform_key(), "active_jobs": _active_jobs(), "update": updater.state()}
 
@@ -479,21 +485,25 @@ def run_variables(pid: str, rid: str) -> dict:
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/hovmoller")
+@heavy
 def run_hovmoller(pid: str, rid: str, var: str, start: str | None = None, end: str | None = None) -> dict:
     return results.hovmoller(_rd(pid, rid), var, start, end)
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/summary")
+@heavy
 def run_summary(pid: str, rid: str) -> dict:
     return results.summary(_rd(pid, rid), projects.get_run(pid, rid))
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/spectrum")
+@heavy
 def run_spectrum(pid: str, rid: str, start: str | None = None, end: str | None = None) -> dict:
     return results.size_spectrum(_rd(pid, rid), projects.get_run(pid, rid), start, end)
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/foodweb")
+@heavy
 def run_foodweb(pid: str, rid: str) -> dict:
     run = projects.get_run(pid, rid)
     g = foodweb.build_graph(run["spec"])
@@ -505,23 +515,27 @@ def run_foodweb(pid: str, rid: str) -> dict:
 
 
 @app.post("/api/projects/{pid}/results/timeseries")
+@heavy
 def res_timeseries(pid: str, data: dict = Body(...)) -> dict:
     return results.timeseries(_labelled(pid, data["run_ids"]), data["var"], data.get("mode", "integral"),
                               data.get("start"), data.get("end"))
 
 
 @app.post("/api/projects/{pid}/results/annual")
+@heavy
 def res_annual(pid: str, data: dict = Body(...)) -> dict:
     return results.annual_cycle(_labelled(pid, data["run_ids"]), data["var"], data.get("mode", "integral"),
                                 data.get("start"), data.get("end"))
 
 
 @app.post("/api/projects/{pid}/results/profiles")
+@heavy
 def res_profiles(pid: str, data: dict = Body(...)) -> dict:
     return results.profiles(_labelled(pid, data["run_ids"]), data["var"], data.get("months"), data.get("start"), data.get("end"))
 
 
 @app.post("/api/projects/{pid}/results/compare")
+@heavy
 def res_compare(pid: str, data: dict = Body(...)) -> dict:
     runs = []
     for rid in data["run_ids"]:
@@ -531,12 +545,14 @@ def res_compare(pid: str, data: dict = Body(...)) -> dict:
 
 
 @app.post("/api/projects/{pid}/results/difference")
+@heavy
 def res_difference(pid: str, data: dict = Body(...)) -> dict:
     return results.difference(_rd(pid, data["a"]), _rd(pid, data["b"]), data["var"], data.get("start"), data.get("end"))
 
 
 # ------------------------------------------------------------- research checks
 @app.get("/api/projects/{pid}/runs/{rid}/validation")
+@heavy
 def run_validation(pid: str, rid: str) -> dict:
     from . import analysis
 
@@ -544,6 +560,7 @@ def run_validation(pid: str, rid: str) -> dict:
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/spinup")
+@heavy
 def run_spinup(pid: str, rid: str) -> dict:
     from . import analysis
 
@@ -559,6 +576,7 @@ def create_scan(pid: str, data: dict = Body(...)) -> dict:
 
 
 @app.get("/api/projects/{pid}/shelf/{sid}/regions")
+@heavy
 def shelf_regions(pid: str, sid: str) -> dict:
     from . import analysis
 
@@ -665,6 +683,22 @@ def assistant_apply(data: dict = Body(...)) -> dict:
     from .assistant import agent
 
     return agent.apply_proposal(data)
+
+
+@app.get("/api/me/usage")
+def my_usage() -> dict:
+    """This user's share of the compute and (server mode) storage."""
+    from .context import current_user
+
+    uid = current_user().id
+    out = {"compute": get_runner().user_status(uid)}
+    try:
+        from . import storage
+
+        out["storage"] = storage.usage_summary(uid)
+    except (ImportError, AttributeError):
+        pass
+    return out
 
 
 @app.get("/api/proposals")

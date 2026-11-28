@@ -307,14 +307,42 @@ function MenuBar({ menus, title, children }: { menus: { label: string; items: ()
   );
 }
 
+function fmtWait(s?: number) {
+  if (s == null) return "";
+  if (s < 90) return "约 1 分钟";
+  if (s < 3600) return `约 ${Math.round(s / 60)} 分钟`;
+  return `约 ${(s / 3600).toFixed(1)} 小时`;
+}
+
 function TaskPanel({ onClose }: { onClose: () => void }) {
   const jobs = Object.values(useApp((s) => s.jobs)).sort((a, b) => (a.created < b.created ? 1 : -1));
+  // queue positions and waits change as other users' runs finish: refresh them while the panel is open
+  const [queue, setQueue] = useState<Record<string, any>>({});
+  const [usage, setUsage] = useState<any>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const [js, u] = await Promise.all([api.get<any[]>("/jobs"), api.get("/me/usage")]);
+        if (!alive) return;
+        setQueue(Object.fromEntries(js.filter((j) => j.queue_position).map((j) => [j.id, j])));
+        setUsage(u);
+      } catch { /* backend restarting */ }
+    };
+    load();
+    const t = setInterval(load, 8000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  const c = usage?.compute;
   const kindLabel: Record<string, [string, string]> = { run: ["运行", "play"], site: ["站点", "location"], shelf: ["陆架", "globe"] };
   return (
     <section className="bottom-panel">
       <div className="panel-head">
         <span className="panel-tab">任务</span>
         <span className="soft small">{jobs.filter((j) => j.status === "running").length} 运行 · {jobs.filter((j) => j.status === "queued").length} 排队 · 共 {jobs.length}</span>
+        {c && <span className="soft small" data-tip={c.mode === "dynamic" ? "动态分配：全站槽位在当前有任务的用户之间按权重平分，一个人时可以用满" : "手动分配：每人最多同时运行的数量由管理员设定"}>
+          · 全站 {c.global_running}/{c.global_slots} 个槽位在用{c.mode === "dynamic" ? `，你的份额 ${c.share || "—"}` : c.cap ? `，你最多同时 ${c.cap} 个` : ""}
+        </span>}
         <span className="grow" />
         <IconBtn icon="close" title="关闭面板" size="sm" onClick={onClose} />
       </div>
@@ -328,7 +356,9 @@ function TaskPanel({ onClose }: { onClose: () => void }) {
                 <td style={{ color: "var(--fg-strong)" }}>{j.label}</td>
                 <td><StatusBadge status={j.status} /></td>
                 <td>{j.status === "running" || j.status === "queued" ? <div className="row"><Progress value={j.progress} style={{ flex: 1 }} /><span className="soft small num">{Math.round(j.progress * 100)}%</span></div> : <span className="soft">–</span>}</td>
-                <td className={j.error ? "danger-text small" : "soft small"} style={{ maxWidth: 420 }}><div className="ellipsis" title={j.error ?? j.message}>{j.error ?? j.message}</div></td>
+                <td className={j.error ? "danger-text small" : "soft small"} style={{ maxWidth: 420 }}><div className="ellipsis" title={j.error ?? j.message}>
+                  {j.status === "queued" && queue[j.id] ? `排队第 ${queue[j.id].queue_position} 位，预计 ${fmtWait(queue[j.id].eta_start_s)}后开始` : (j.error ?? j.message)}
+                </div></td>
                 <td className="soft small num">{j.created.replace("T", " ")}</td>
                 <td>{(j.status === "running" || j.status === "queued") && <IconBtn icon="debug-stop" title="停止" danger size="sm" onClick={() => api.post(`/jobs/${j.id}/cancel`)} />}</td>
               </tr>

@@ -16,14 +16,15 @@ import shutil
 import time
 import traceback
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+from concurrent.futures import as_completed
 from pathlib import Path
 
 import numpy as np
 
 from .. import events, projects, yamlio
 from ..context import as_user, check_id, current_user_or_none
-from ..config import gotm_executable, kernel_env
+from ..config import gotm_executable, kernel_env, lower_priority
 from ..data import sources
 from ..ecosystem import builder
 from ..ecosystem.hosts import HOSTS
@@ -216,6 +217,7 @@ class ShelfJob:
     def start(self) -> dict:
         with self.runner.lock:
             self.runner.jobs[self.job.id] = self.job
+        self.runner._persist(self.job)
         threading_start(self.run)
         self.runner._emit(self.job)
         return self.job.to_dict()
@@ -283,7 +285,6 @@ class ShelfJob:
                 yamlio.dump(builder.build_fabm_yaml(spec), tmpl_dir / "fabm.yaml")
                 out_vars = select_output(describe_fabm(tmpl_dir / "fabm.yaml"))
                 results = []
-                workers = max(1, self.runner.pool._max_workers)
 
                 def one(item):
                     p, cdir, site = item
@@ -291,29 +292,38 @@ class ShelfJob:
                     rdir.mkdir(exist_ok=True)
                     shutil.copy2(tmpl_dir / "fabm.yaml", rdir / "fabm.yaml")
                     timing = sites.make_gotm_yaml(rdir, cdir, site, sim, host.fabm_inputs, host.nutrient_inputs, out_vars)
-                    import subprocess
+                    # a column finished earlier with exactly this set-up (e.g. before a restart) is not run again
+                    digest = hashlib.sha256((rdir / "gotm.yaml").read_bytes() + (rdir / "fabm.yaml").read_bytes()).hexdigest()
+                    marker = rdir / ".done"
+                    if not (marker.exists() and marker.read_text() == digest and (rdir / "result.nc").exists()):
+                        import subprocess
 
-                    with open(rdir / "gotm.log", "w") as log:
-                        proc = subprocess.run([exe, "gotm.yaml"], cwd=rdir, stdout=log, stderr=subprocess.STDOUT, env=kernel_env())
-                    if proc.returncode != 0:
-                        return {"i": p["i"], "error": True}
+                        marker.unlink(missing_ok=True)
+                        t0 = time.time()
+                        with open(rdir / "gotm.log", "w") as log:
+                            proc = subprocess.Popen([exe, "gotm.yaml"], cwd=rdir, stdout=log, stderr=subprocess.STDOUT, env=kernel_env())
+                            lower_priority(proc.pid)
+                            rc = proc.wait()
+                        job.cpu_seconds += time.time() - t0
+                        if rc != 0:
+                            return {"i": p["i"], "error": True}
+                        marker.write_text(digest)
                     return {"i": p["i"], **_column_metrics(rdir, {"spec": spec, "timing": timing})}
 
-                with ThreadPoolExecutor(max_workers=workers) as ex:
-                    futs = [ex.submit(one, it) for it in valid]
-                    for fut in as_completed(futs):
-                        if job.cancel_requested:
-                            break
-                        try:
-                            results.append(fut.result())
-                        except Exception as e:
-                            results.append({"error": True, "message": str(e)})
-                        done += 1
-                        if done % 2 == 0 or done == n_total:
-                            self._progress(f"{cfg['name']}：已完成 {done}/{n_total} 个水柱", 0.25 + 0.75 * done / max(1, n_total))
+                # each column is a unit in the shared scheduler, so a big study takes its fair share of slots only
+                futs = [self.runner.scheduler.submit(self.owner, (lambda it=it: one(it)), job.id, cfg["name"]) for it in valid]
+                for fut in as_completed(futs):
                     if job.cancel_requested:
-                        for f in futs:
-                            f.cancel()
+                        break
+                    try:
+                        results.append(fut.result())
+                    except Exception as e:
+                        results.append({"error": True, "message": str(e)})
+                    done += 1
+                    if done % 2 == 0 or done == n_total:
+                        self._progress(f"{cfg['name']}：已完成 {done}/{n_total} 个水柱", 0.25 + 0.75 * done / max(1, n_total))
+                if job.cancel_requested:
+                    self.runner.scheduler.cancel_queued(job.id)
                 if job.cancel_requested:
                     break  # keep this config's previous results instead of overwriting them with a partial set
                 by_i = {p["i"]: p for p in pts}
@@ -346,8 +356,15 @@ class ShelfJob:
             study["error"] = str(e)
             save_study(self.pid, study)
         job.finished = _now()
+        self.runner._persist(job)
         self.runner._emit(job)
         events.emit("shelf", {"project": self.pid, "study": self.sid})
+        try:
+            from .. import storage
+
+            storage.after_run(job.user_id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def threading_start(fn) -> None:

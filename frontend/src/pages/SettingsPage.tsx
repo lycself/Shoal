@@ -5,8 +5,10 @@ import { useApp } from "../store";
 import { UpdateSection } from "../components/AppUpdate";
 
 export default function SettingsPage() {
-  const { toast, kernel, theme, setTheme, setDirty } = useApp();
+  const { toast, kernel, theme, setTheme, setDirty, me } = useApp();
+  const server = me?.mode === "server";
   const s = useAsync(() => api.get("/settings"), []);
+  const usage = useAsync(() => (server ? api.get("/me/usage") : Promise.resolve(null)), [server]);
   const [form, setForm] = useState<any>(null);
   const [test, setTest] = useState<{ ok: boolean; text: string } | null>(null);
   const [testing, setTesting] = useState(false);
@@ -17,12 +19,12 @@ export default function SettingsPage() {
   if (!form) return <Loading />;
   const a = form.assistant;
   const setA = (k: string, v: any) => setForm({ ...form, assistant: { ...a, [k]: v } });
-  const save = async () => { const r = await api.put("/settings", form); setForm(structuredClone(r)); setSaved(JSON.stringify(r)); toast("设置已保存（并行数在重启后端后生效）", "ok"); };
+  const save = async () => { const r = await api.put("/settings", form); setForm(structuredClone(r)); setSaved(JSON.stringify(r)); toast(server ? "设置已保存" : "设置已保存（并行数在重启后端后生效）", "ok"); };
   const sys = kernel?.system, k = kernel?.kernel;
   return (
     <div className="page settings-page" style={{ maxWidth: 960 }}>
       <div className="page-header">
-        <div><div className="page-title">设置</div><div className="page-hint">保存在工作区的 settings.json。主题切换立即生效，其他设置点“保存”后生效。</div></div>
+        <div><div className="page-title">设置</div><div className="page-hint">{server ? "这些设置只属于你的账号。" : "保存在工作区的 settings.json。"}主题切换立即生效，其他设置点“保存”后生效。</div></div>
       </div>
 
       <div className="section">
@@ -33,6 +35,26 @@ export default function SettingsPage() {
         </div>
       </div>
 
+      {server ? (
+        <div className="section">
+          <div className="section-header"><Icon name="server-process" /><h3>计算资源</h3></div>
+          <div className="form">
+            {usage.data?.compute && (() => { const c = usage.data.compute; return <>
+              <span className="label">分配方式</span>
+              <span className="control">{c.mode === "dynamic" ? "动态：全站槽位在当前有任务的用户之间按权重平分；只有你在运行时可以用满" : "手动：每人最多同时运行的数量由管理员设定"}</span>
+              <span className="label">你的并行上限</span>
+              <span className="control">{c.mode === "dynamic" ? <>当前份额 {c.share || "—"} 个{c.cap ? `（最多 ${c.cap} 个）` : ""}，权重 {c.weight}{c.pinned ? `，保证 ${c.pinned} 个` : ""}</> : <>最多同时 {c.cap ?? "—"} 个运行</>}</span>
+              <span className="label">全站</span>
+              <span className="control">{c.global_slots} 个槽位，{c.global_running} 个在用，{c.global_queued} 个排队</span>
+            </>; })()}
+            {usage.data?.storage && (() => { const g = usage.data.storage; return <>
+              <span className="label">磁盘</span>
+              <span className="control">已用 {g.used_gb} / {g.quota_gb} GB（{Math.round(g.fraction * 100)}%）{g.trash_gb > 0.05 ? `，其中回收站 ${g.trash_gb} GB` : ""}</span>
+            </>; })()}
+            <span /><span className="hint">由服务器管理员分配。一个运行占一个槽位（一个处理器线程）。</span>
+          </div>
+        </div>
+      ) : (
       <div className="section">
         <div className="section-header"><Icon name="server-process" /><h3>计算</h3></div>
         <div className="form">
@@ -41,6 +63,7 @@ export default function SettingsPage() {
           {sys && <><span /><span className="hint">本机 {sys.platform}，{sys.cpu_physical} 物理核 / {sys.cpu_logical} 逻辑核，内存 {sys.memory_total_gb} GB，磁盘剩余 {sys.disk_free_gb} GB。建议不超过物理核数。</span></>}
         </div>
       </div>
+      )}
 
       <div className="section">
         <div className="section-header"><Icon name="sparkle" /><h3>AI 助手</h3></div>
