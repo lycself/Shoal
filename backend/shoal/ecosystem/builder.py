@@ -35,6 +35,8 @@ the macrobenthos temperature term uses the Boltzmann constant 8.617e-5 eV/K.
 """
 from __future__ import annotations
 
+import re
+
 import copy
 import json
 from typing import Any
@@ -155,8 +157,27 @@ def build_fabm_yaml(spec: dict) -> Any:
             raise ValueError("FABM-MIZER 多元素版本需要 ERSEM 这样区分碳氮磷的宿主")
         _add_mizer(inst, host, spec["htl"]["mizer"])
     for o in spec.get("overrides", []):
+        check_override(o)
         yamlio.set_path(cfg, o["path"], o["value"])
     return cfg
+
+
+_OVERRIDE_PATH = re.compile(r"^[A-Za-z0-9_][A-Za-z0-9_./-]*$")
+
+
+def check_override(o: dict) -> None:
+    """A parameter override sets one FABM value: a plain key path and a number, boolean or short word.
+
+    Strings that look like file names or paths are refused, so an override can never point the model at a
+    file outside the run (on a shared server that would be another user's data)."""
+    path, value = o.get("path"), o.get("value")
+    if not isinstance(path, str) or not _OVERRIDE_PATH.match(path.strip("/")) or ".." in path:
+        raise ValueError(f"参数覆盖项的路径无效：{path!r}")
+    if isinstance(value, bool) or isinstance(value, (int, float)):
+        return
+    if isinstance(value, str) and len(value) <= 64 and not re.search(r"[/\\]|\.\.|\.(nc|dat|txt|yaml|yml|csv)$", value, re.I):
+        return
+    raise ValueError(f"参数覆盖项 {path} 只能取数值、真假值或简短的选项名")
 
 
 ERSEM_PRESETS = {"vijayakumaran2026": "ersem_vijayakumaran2026.json", "powley2026": "ersem_powley2026.json"}

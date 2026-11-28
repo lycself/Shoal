@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
@@ -221,7 +221,7 @@ def app_quit(data: dict = Body(default={})) -> dict:
 
 @app.get("/api/kernel")
 def kernel() -> dict:
-    return {"kernel": kernel_info(), "system": resources.system_info()}
+    return {"kernel": kernel_info(), "system": system()}
 
 
 @app.get("/api/settings")
@@ -229,15 +229,26 @@ def get_settings() -> dict:
     s = load_settings()
     a = s.get("assistant", {})
     a["has_key"] = bool(a.get("api_key"))
+    key = a.get("api_key") or ""
+    a["api_key_hint"] = f"{key[:3]}…{key[-4:]}" if len(key) > 10 else ""
     a["api_key"] = ""
+    if server_mode():  # the server's parallelism is the administrator's; show this user's share instead
+        s.pop("max_parallel_runs", None)
+        s["mode"] = "server"
     return s
 
 
 @app.put("/api/settings")
 def put_settings(data: dict = Body(...)) -> dict:
     a = data.get("assistant")
-    if isinstance(a, dict) and not a.get("api_key"):
-        a.pop("api_key", None)
+    if isinstance(a, dict):
+        if not a.get("api_key"):
+            a.pop("api_key", None)
+        a.pop("has_key", None)
+        a.pop("api_key_hint", None)
+    data.pop("mode", None)
+    if server_mode():
+        data.pop("max_parallel_runs", None)
     save_settings(data)
     return get_settings()
 
@@ -286,7 +297,20 @@ def get_project(pid: str) -> dict:
 
 @app.patch("/api/projects/{pid}")
 def patch_project(pid: str, data: dict = Body(...)) -> dict:
+    site = data.get("site")
+    if server_mode() and isinstance(site, dict) and site.get("kind") == "imported":
+        from . import imports
+
+        imports.resolve(str(site.get("path", "")))  # only the user's own uploads
     return projects.update_project(pid, data)
+
+
+@app.post("/api/imports")
+async def upload_import(request: Request, name: str = "") -> dict:
+    """Upload a zipped GOTM set-up (request body = the zip) into the user's imports/ folder."""
+    from . import imports
+
+    return await imports.receive_zip(request, name)
 
 
 @app.delete("/api/projects/{pid}")
@@ -564,7 +588,12 @@ def cancel_job(jid: str) -> dict:
 # ----------------------------------------------------------------- 3D shelf
 @app.get("/api/system")
 def system() -> dict:
-    return resources.system_info()
+    info = resources.system_info()
+    from .context import current_user
+
+    if server_mode() and not current_user().is_admin:  # machine details are the administrator's
+        info = {k: info[k] for k in ("max_parallel_runs", "gotm_available", "pygetm_available") if k in info}
+    return info
 
 
 @app.post("/api/projects/{pid}/shelf/plan")
@@ -638,6 +667,13 @@ def assistant_apply(data: dict = Body(...)) -> dict:
     return agent.apply_proposal(data)
 
 
+@app.get("/api/proposals")
+def list_proposals(status: str = "pending") -> list:
+    from . import ops
+
+    return ops.list_proposals(status or None)
+
+
 @app.post("/api/assistant/test")
 def assistant_test(data: dict = Body(default={})) -> dict:
     from .assistant import agent
@@ -648,8 +684,11 @@ def assistant_test(data: dict = Body(default={})) -> dict:
 # ------------------------------------------------------------------- events
 @app.websocket("/api/events")
 async def ws_events(ws: WebSocket) -> None:
+    from .context import current_user_or_none
+
     await ws.accept()
-    q = events.subscribe()
+    me = current_user_or_none()
+    q = events.subscribe(me.id if me else None)
     try:
         await ws.send_text(json.dumps({"event": "hello", "payload": {"jobs": get_runner().list()}}))
         while True:

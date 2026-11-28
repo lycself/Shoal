@@ -101,6 +101,10 @@ export default function App() {
         if (["done", "failed"].includes(j.status) && j.project === useApp.getState().projectId) s.refreshProject();
       }),
       on("project", () => s.refreshProject()),
+      on("proposal", (e) => {
+        if (e.proposal?.source === "mcp" && e.proposal.status === "pending")
+          s.toast(`AI 工具提交了对“${e.proposal.config_name}”的修改提案，批准后生效`, "info", { label: "查看", onClick: () => { if (!useApp.getState().assistantOpen) useApp.getState().toggleAssistant(); } });
+      }),
     ];
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;

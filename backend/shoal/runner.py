@@ -82,11 +82,17 @@ class Runner:
             fn(job, *args)
 
     def _emit(self, job: Job) -> None:
-        events.emit("job", job.to_dict())
+        events.emit("job", job.to_dict(), owner=job.owner)
+
+    @staticmethod
+    def _mine(job: Job) -> bool:
+        u = current_user_or_none()
+        return u is not None and job.user_id == u.id
 
     def list(self) -> list[dict]:
+        """The current user's jobs, newest first."""
         with self.lock:
-            jobs = list(self.jobs.values())
+            jobs = [j for j in self.jobs.values() if self._mine(j)]
         jobs.sort(key=lambda j: j.created, reverse=True)
         return [j.to_dict() for j in jobs[:200]]
 
@@ -97,16 +103,16 @@ class Runner:
 
     def cancel_all(self) -> None:
         for job in self.active():
-            self.cancel(job.id)
+            self.cancel(job.id, check_owner=False)
 
     def active_for_project(self, pid: str) -> list[Job]:
         with self.lock:
-            return [j for j in self.jobs.values() if j.project == pid and j.status in ("queued", "running")]
+            return [j for j in self.jobs.values() if j.project == pid and j.status in ("queued", "running") and self._mine(j)]
 
-    def cancel(self, job_id: str) -> None:
+    def cancel(self, job_id: str, check_owner: bool = True) -> None:
         job = self.jobs.get(job_id)
-        if not job:
-            return
+        if not job or (check_owner and not self._mine(job)):
+            raise KeyError(f"任务不存在：{job_id}")
         job.cancel_requested = True
         if job.proc and job.proc.poll() is None:
             try:
@@ -160,7 +166,15 @@ class Runner:
             elif spec["kind"] == "gotm_case":
                 sites.build_case_site(site_dir, spec["case"])
             elif spec["kind"] == "imported":
-                sites.import_site(site_dir, Path(spec["path"]))
+                from .context import server_mode
+
+                if server_mode():  # only uploads into the user's own imports/ folder
+                    from . import imports
+
+                    src = imports.resolve(spec["path"])
+                else:
+                    src = Path(spec["path"])
+                sites.import_site(site_dir, src)
             info = sites.load_site(site_dir) or {}
             if spec["kind"] == "generated" and info.get("depth") and not spec.get("depth"):
                 spec["depth"] = info["depth"]
