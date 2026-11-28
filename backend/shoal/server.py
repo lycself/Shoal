@@ -23,6 +23,7 @@ from .ecosystem.hosts import HOSTS, host_summary
 from .auth import accounts
 from .auth.ratelimit import RateLimited
 from .auth.web import AuthMiddleware, rate_limited_response, router as auth_router
+from .admin.router import router as admin_router
 from .runner import get_runner, run_guards
 from .scheduler import heavy
 from . import storage
@@ -38,6 +39,7 @@ app.add_middleware(
 # outermost: binds the signed-in user (server mode) before anything else runs
 app.add_middleware(AuthMiddleware)
 app.include_router(auth_router)
+app.include_router(admin_router)
 
 
 @app.on_event("startup")

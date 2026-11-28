@@ -12,6 +12,7 @@ import ShelfPage from "./pages/ShelfPage";
 import PrimerPage from "./pages/PrimerPage";
 import { UpdateBanner, useAppInfo, useUpdateHash } from "./components/AppUpdate";
 import SettingsPage from "./pages/SettingsPage";
+import AdminPage from "./pages/AdminPage";
 import AssistantPanel from "./components/AssistantPanel";
 import AccountDialog from "./components/AccountDialog";
 
@@ -140,7 +141,7 @@ export default function App() {
   const runningRuns = active.filter((j) => j.kind === "run").length;
   const meanProgress = active.length ? active.reduce((a, j) => a + (j.progress || 0), 0) / active.length : 0;
   const isProjectPage = PAGES.find((i) => i.id === page)?.project;
-  const Pg = { home: HomePage, site: SitePage, foodweb: FoodWebPage, experiments: ExperimentsPage, results: ResultsPage, shelf: ShelfPage, primer: PrimerPage, settings: SettingsPage }[page] ?? HomePage;
+  const Pg = { home: HomePage, site: SitePage, foodweb: FoodWebPage, experiments: ExperimentsPage, results: ResultsPage, shelf: ShelfPage, primer: PrimerPage, settings: SettingsPage, admin: AdminPage }[page] ?? HomePage;
   const k = s.kernel?.kernel;
   const stopAll = async () => { for (const j of active) await api.post(`/jobs/${j.id}/cancel`); };
 
@@ -216,6 +217,11 @@ export default function App() {
             {server && me?.user && (
               <div className="nav-item" data-tip={collapsed ? `${me.user.display_name}（账号）` : "账号：显示名、密码、邮箱、命令行与 AI 工具授权"} onClick={() => setDialog("account")}>
                 <span className="nav-icon"><Icon name="account" /></span><span className="nav-label">{me.user.display_name}</span>
+              </div>
+            )}
+            {server && me?.user?.role === "admin" && (
+              <div className={`nav-item ${page === "admin" ? "active" : ""}`} data-tip={collapsed ? "服务器管理" : "分配算力和存储、管理账号"} onClick={() => navTo("admin")}>
+                <span className="nav-icon"><Icon name="organization" /></span><span className="nav-label">服务器管理</span>
               </div>
             )}
             {BOTTOM.map((it) => (

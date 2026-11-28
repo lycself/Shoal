@@ -1,0 +1,24 @@
+# /etc/caddy/Caddyfile — HTTPS in front of Shoal (docs/server-deployment.md §3).
+# With a campus domain Caddy gets a certificate by itself; with only an IP use `tls internal`
+# and let group members trust Caddy's root certificate.
+shoal.example.xmu.edu.cn {
+	encode zstd gzip
+
+	# command-line packages and install scripts are static files
+	handle /downloads/* {
+		root * /srv/shoal
+		file_server
+	}
+
+	# everything else (web app, API, WebSocket, OAuth, MCP) goes to uvicorn
+	handle {
+		reverse_proxy 127.0.0.1:8765 {
+			header_up X-Forwarded-Proto {scheme}
+			header_up X-Forwarded-Host {host}
+		}
+	}
+
+	request_body {
+		max_size 210MB
+	}
+}

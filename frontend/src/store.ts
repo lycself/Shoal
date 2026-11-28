@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api } from "./api";
 import { ask } from "./dialog";
 
-export type Page = "home" | "site" | "foodweb" | "experiments" | "results" | "shelf" | "primer" | "settings";
+export type Page = "home" | "site" | "foodweb" | "experiments" | "results" | "shelf" | "primer" | "settings" | "admin";
 
 export interface Job {
   id: string;
