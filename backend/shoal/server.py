@@ -339,6 +339,7 @@ def _rescan() -> None:
 
 @app.post("/api/projects/{pid}/site/build")
 def build_site(pid: str) -> dict:
+    projects.project_dir(pid)  # someone else's project answers 404 before anything else is checked
     storage.check_room(0, "构建站点")
     return get_runner().build_site(pid)
 
@@ -677,8 +678,8 @@ def shelf_delete(pid: str, sid: str) -> dict:
 
 @app.post("/api/projects/{pid}/shelf/{sid}/start")
 def shelf_start(pid: str, sid: str, data: dict = Body(default={})) -> dict:
+    st = shelf.get_study(pid, sid)  # 404 for someone else's study before the quota check
     if server_mode():
-        st = shelf.get_study(pid, sid)
         est = shelf.estimate_study(pid, st)
         storage.check_room(int(float(est.get("disk_gb", 0)) * storage.GB), "这个陆架研究")
     return shelf.ShelfJob(get_runner(), pid, sid, data.get("only")).start()

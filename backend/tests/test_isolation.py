@@ -136,8 +136,10 @@ class Api(Base):
         ratelimit.reset()
         self.hooks = mock.patch.object(accounts, "on_user_created", [])
         self.hooks.start()
+        from shoal import serversettings
         from shoal.server import app
 
+        serversettings.update({"disk_floor_gb": 0})  # the test machine's free disk is not under test here
         self.app = app
         self.a = TestClient(app)
         self.a.__enter__()
