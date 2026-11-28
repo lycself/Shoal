@@ -13,6 +13,7 @@ import PrimerPage from "./pages/PrimerPage";
 import { UpdateBanner, useAppInfo, useUpdateHash } from "./components/AppUpdate";
 import SettingsPage from "./pages/SettingsPage";
 import AssistantPanel from "./components/AssistantPanel";
+import AccountDialog from "./components/AccountDialog";
 
 const PAGES: { id: Page; label: string; icon: string; project?: boolean }[] = [
   { id: "home", label: "项目", icon: "home" },
@@ -36,7 +37,9 @@ export default function App() {
   const { page, setPage, project, jobs, collapsed, panelOpen, setPanelOpen, assistantOpen, theme, setTheme } = s;
   const [conn, setConn] = useState("connecting");
   const finished = useRef({ ok: 0, bad: 0 });
-  const [dialog, setDialog] = useState<"about" | "keys" | null>(null);
+  const [dialog, setDialog] = useState<"about" | "keys" | "account" | null>(null);
+  const me = s.me;
+  const server = me?.mode === "server";
   // sidebar width while its edge is being dragged (null = not dragging, use the stored width)
   const [liveSide, setLiveSide] = useState<number | null>(null);
   const sideW = liveSide ?? (collapsed ? SIDE_COLLAPSED : s.sideWidth);
@@ -133,7 +136,7 @@ export default function App() {
       { label: "项目概览", icon: "home", disabled: !project, onClick: () => setPage("home") },
       { label: "关闭项目", icon: "close", disabled: !project, onClick: () => { setPage("home"); s.openProject(null); } },
       { label: "移至回收站…", icon: "trash", disabled: !project, onClick: async () => {
-        if (!project || !(await ask(`将项目“${project.name}”移到回收站（workspace/trash）？可以从那里手动恢复。`, { danger: true, ok: "移到回收站" }))) return;
+        if (!project || !(await ask(server ? `将项目“${project.name}”移到回收站？回收站里的项目保留一段时间后自动清除。` : `将项目“${project.name}”移到回收站（workspace/trash）？可以从那里手动恢复。`, { danger: true, ok: "移到回收站" }))) return;
         await api.del(`/projects/${project.id}`); s.toast("已移到回收站", "ok"); setPage("home"); await s.openProject(null); s.refreshProjects();
       } },
       { type: "separator" },
@@ -195,6 +198,11 @@ export default function App() {
             </div>
           ))}
           <div className="nav-bottom">
+            {server && me?.user && (
+              <div className="nav-item" data-tip={collapsed ? `${me.user.display_name}（账号）` : "账号：显示名、密码、邮箱、命令行与 AI 工具授权"} onClick={() => setDialog("account")}>
+                <span className="nav-icon"><Icon name="account" /></span><span className="nav-label">{me.user.display_name}</span>
+              </div>
+            )}
             {BOTTOM.map((it) => (
               <div key={it.id} className={`nav-item ${page === it.id ? "active" : ""}`} data-tip={collapsed ? it.label : undefined} onClick={() => navTo(it.id)}>
                 <span className="nav-icon"><Icon name={it.icon} /></span><span className="nav-label">{it.label}</span>
@@ -231,6 +239,7 @@ export default function App() {
         </button>
         {k && <button className="status-item" onClick={() => setDialog("about")} title="计算内核"><Icon name="server-process" />GOTM {k.gotm?.split(" ")[0] ?? "?"} · FABM {k.fabm?.split(" ")[0] ?? "?"}</button>}
       </footer>
+      {dialog === "account" && <AccountDialog onClose={() => setDialog(null)} />}
       {dialog === "keys" && (
         <Modal title="键盘快捷键" icon="keyboard" onClose={() => setDialog(null)} width={460}>
           <table className="table">{SHORTCUTS.map(([a, b]) => <tr key={a}><td className="mono">{a}</td><td>{b}</td></tr>)}</table>

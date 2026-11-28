@@ -20,6 +20,9 @@ from .context import NoUserError, as_user, known_users, server_mode
 from .version import __version__
 from .ecosystem import builder, foodweb
 from .ecosystem.hosts import HOSTS, host_summary
+from .auth import accounts
+from .auth.ratelimit import RateLimited
+from .auth.web import AuthMiddleware, rate_limited_response, router as auth_router
 from .runner import get_runner
 from .threed import resources, shelf
 
@@ -30,6 +33,9 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# outermost: binds the signed-in user (server mode) before anything else runs
+app.add_middleware(AuthMiddleware)
+app.include_router(auth_router)
 
 
 @app.on_event("startup")
@@ -72,6 +78,28 @@ def _recover_user() -> None:
                 shelf.save_study(p["id"], full)
 
 
+def _seed_user_demo(user: dict) -> None:
+    """A new server account starts with the offline demo project, like a fresh desktop install."""
+    import threading
+
+    from .auth.accounts import context_user
+
+    owner = context_user(user)
+
+    def work() -> None:
+        with as_user(owner):
+            try:
+                p = projects.create_project("离线演示：北海北部水柱", "offline_demo")
+                get_runner().build_site(p["id"])
+            except Exception as e:  # noqa: BLE001
+                print("seed demo for new user failed:", e)
+
+    threading.Thread(target=work, daemon=True, name="seed-demo").start()
+
+
+accounts.on_user_created.append(_seed_user_demo)
+
+
 def _seed_demo() -> None:
     """First launch: create the offline demo project so the app is usable immediately (desktop; server users
     get theirs when the account is created)."""
@@ -82,6 +110,18 @@ def _seed_demo() -> None:
         get_runner().build_site(p["id"])
     except Exception as e:  # pragma: no cover
         print("seed demo failed:", e)
+
+
+@app.exception_handler(RateLimited)
+async def _rate_limited(_, exc: RateLimited):
+    return rate_limited_response(exc)
+
+
+@app.exception_handler(PermissionError)
+async def _forbidden(_, exc: PermissionError):
+    if isinstance(exc, NoUserError):
+        return JSONResponse(status_code=401, content={"detail": str(exc) or "请先登录"})
+    return JSONResponse(status_code=403, content={"detail": str(exc) or "没有权限"})
 
 
 @app.exception_handler(NoUserError)

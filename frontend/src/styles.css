@@ -808,3 +808,17 @@ textarea.input { height: auto; padding: 7px 9px; resize: vertical; line-height: 
 /* primer: the bar buttons only bring a closed panel back, and slide away while it is open */
 .learn-bar-btn.reveal { transition: max-width .2s ease, opacity .2s ease, padding .2s ease; max-width: 140px; overflow: hidden; }
 .learn-bar-btn.reveal.gone { max-width: 0; opacity: 0; padding: 0; border: 0; pointer-events: none; }
+
+/* ---------------------------------------------------------------- sign-in (server mode) */
+.auth-page { min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 32px 16px; background: var(--bg-side); }
+.auth-box { width: min(400px, 100%); display: flex; flex-direction: column; gap: 14px; }
+.auth-box > .segmented { align-self: stretch; }
+.auth-box > .segmented button { flex: 1; }
+.auth-box > .btn.primary { height: 34px; margin-top: 4px; }
+.auth-brand { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.auth-title { font-size: 20px; font-weight: 600; color: var(--fg-strong); line-height: 1.2; }
+.auth-field { display: flex; flex-direction: column; gap: 5px; }
+.auth-field > .input { height: 32px; }
+.auth-field .row > .input { height: 32px; }
+.auth-label { color: var(--fg-muted); font-size: 12.5px; }
+.auth-foot { text-align: center; margin-top: 6px; }

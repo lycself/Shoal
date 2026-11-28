@@ -34,6 +34,13 @@ export interface Project {
   n_runs?: number;
 }
 
+export interface Me {
+  mode: "desktop" | "server";
+  version?: string;
+  user: { id: string; username: string; email?: string; display_name: string; role: string; must_change_password: boolean; created_at?: string; last_login_at?: string | null } | null;
+  signup?: { email_domains: string[]; mail_issue: string };
+}
+
 export interface Toast {
   id: number;
   text: string;
@@ -42,6 +49,8 @@ export interface Toast {
 }
 
 interface AppState {
+  /** who is signed in (server mode); desktop mode has one local user */
+  me: Me | null;
   page: Page;
   setPage: (p: Page, opts?: { chapter?: string }) => void;
   /** Pages with unsaved edits register here; leaving the page or the project asks first. */
@@ -109,6 +118,7 @@ function lsSet(k: string, v: string) {
 let toastSeq = 1;
 
 export const useApp = create<AppState>((set, get) => ({
+  me: null,
   page: (lsGet("e2e.page", "home") as Page) || "home",
   chapter: lsGet("e2e.chapter", "") || null,
   dirty: {},

@@ -161,7 +161,7 @@ export function Seg<T extends string>({ value, options, onChange, size }: { valu
   return (
     <div className={`segmented ${size === "sm" ? "sm" : ""}`}>
       {options.map(([v, l, ic]) => (
-        <button key={v} className={v === value ? "on" : ""} onClick={() => onChange(v)}>{ic && <Icon name={ic} />}{l}</button>
+        <button type="button" key={v} className={v === value ? "on" : ""} onClick={() => onChange(v)}>{ic && <Icon name={ic} />}{l}</button>
       ))}
     </div>
   );
