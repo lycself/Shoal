@@ -14,7 +14,7 @@ const CHAPTERS: Chapter[] = Object.entries(files).map(([path, raw]) => {
   return { id, title: meta.title || id, order: +(meta.order ?? 99), summary: meta.summary || "", body: clean };
 }).sort((a, b) => a.order - b.order);
 const PARTS: [string, (o: number) => boolean][] = [
-  ["开始", (o) => o <= 1],
+  ["开始", (o) => o < 2],
   ["基础概念：海水与浮游生物", (o) => o >= 2 && o <= 5],
   ["低营养级与鱼", (o) => o >= 6 && o <= 9],
   ["研究问题", (o) => o >= 10 && o <= 12],

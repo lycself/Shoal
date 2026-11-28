@@ -95,6 +95,9 @@ jobs:
         run: |
           if [ "$RUNNER_OS" = Linux ]; then XVFB="xvfb-run -a"; else XVFB=""; fi
           $XVFB node scripts/venv.mjs packaging/build_app.py --platform ${{ matrix.name }}
+      - name: Package the command line (shoal-cli)
+        if: inputs.package
+        run: node scripts/venv.mjs cli/build_cli.py --platform ${{ matrix.name }}
       - name: Smoke test (packaged app, headless)
         if: inputs.package
         shell: bash

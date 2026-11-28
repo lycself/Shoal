@@ -16,6 +16,7 @@ sys.path.insert(0, str(BACKEND))
 from fastapi.testclient import TestClient  # noqa: E402
 
 from shoal import db  # noqa: E402
+import shoal.server  # noqa: E402,F401 - registers its account hooks before any test patches them
 from shoal.auth import accounts, ratelimit  # noqa: E402
 
 

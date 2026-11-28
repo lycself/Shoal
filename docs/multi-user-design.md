@@ -1,6 +1,6 @@
 # Shoal 多用户服务器模式设计
 
-> 状态：设计稿，待确认后分阶段实施
+> 状态：已实施（P1–P7，分支 multi-user-server），待在目标服务器上部署验证
 > 日期：2026-11-28
 > 范围：在保持桌面单人模式不变的前提下，让 Shoal 可以部署在课题组的一台服务器上，由多个独立用户各自使用。
 
@@ -696,7 +696,7 @@ Socriva 的实现在 `XMU_AI_Course/apps/api/app/modules/mcp/`（`oauth.py`、`r
   - 每条命令都支持 `--json` 输出和 `--profile`（在桌面版和服务器之间切换）；`--help` 是中文的。
   - 项目、配置、运行可以用完整 ID、唯一的 ID 前缀或准确的名称来指定。
   - 退出码：0 成功；1 出错；2 用法错误；3 有运行失败（`wait` 返回）；4 需要重新登录。
-- **配置文件**：`~/.config/shoal/config.toml`（Windows 上是 `%APPDATA%\shoal\config.toml`），权限 600。如果系统有钥匙串，令牌优先存进钥匙串。
+- **配置文件**：`~/.config/shoal/config.json`（Windows 上是 `%APPDATA%\shoal\config.json`），权限 600，令牌也保存在这里。（实现时改用 JSON，Python 3.9 也能读写；钥匙串第一版没有用，因为 PyInstaller 打包后 Linux 上的钥匙串后端不稳定。）环境变量 `SHOAL_URL` / `SHOAL_TOKEN` 可以临时覆盖，方便脚本和 CI。
 - **一个完整的例子**：
 
 ```

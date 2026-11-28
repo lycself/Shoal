@@ -14,6 +14,7 @@ BACKEND = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND))
 
 from shoal import db, projects, storage  # noqa: E402
+import shoal.server  # noqa: E402,F401 - registers its account hooks before any test patches them
 from shoal.auth import accounts  # noqa: E402
 from shoal.context import as_user  # noqa: E402
 
