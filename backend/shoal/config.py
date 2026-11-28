@@ -49,16 +49,45 @@ def python_module_command(module: str) -> list[str]:
     return [sys.executable, "-m", module]
 
 
+def _user_subdir(name: str) -> Path:
+    from .context import user_root
+
+    p = user_root() / name
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
 def projects_dir() -> Path:
-    p = workspace() / "projects"
+    """The current user's projects (desktop: <workspace>/projects; server: <workspace>/users/<uid>/projects)."""
+    return _user_subdir("projects")
+
+
+def trash_dir() -> Path:
+    return _user_subdir("trash")
+
+
+def imports_dir() -> Path:
+    return _user_subdir("imports")
+
+
+def user_tmp_dir() -> Path:
+    """Scratch space of the current user (subset downloads); outside the user root so it never counts as usage."""
+    from .context import current_user
+
+    p = workspace() / "tmp" / current_user().id
     p.mkdir(parents=True, exist_ok=True)
     return p
 
 
 def cache_dir() -> Path:
+    """Downloaded public data (ERA5, WOA, ETOPO): shared by all users."""
     p = workspace() / "cache"
     p.mkdir(parents=True, exist_ok=True)
     return p
+
+
+def db_path() -> Path:
+    return workspace() / "shoal.db"
 
 
 def kernel_prefix() -> Path:
@@ -109,10 +138,26 @@ def kernel_env() -> dict:
 
 
 def gotm_popen_kwargs() -> dict:
-    """Start gotm in its own process group, so cancelling it never signals the backend itself."""
+    """Start gotm in its own process group, so cancelling it never signals the backend itself.
+
+    On a shared server GOTM also runs at lower priority (nice 10), so the web interface stays responsive
+    while every slot is busy.
+    """
     if os.name == "nt":
         return {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP, "env": kernel_env()}
-    return {"start_new_session": True}
+    return {"start_new_session": True, "env": kernel_env()}
+
+
+def lower_priority(pid: int) -> None:
+    """Server mode: renice a freshly started GOTM to 10 (preexec_fn is unsafe in a threaded server)."""
+    from .context import server_mode
+
+    if os.name == "nt" or not server_mode():
+        return
+    try:
+        os.setpriority(os.PRIO_PROCESS, pid, 10)
+    except (OSError, AttributeError):
+        pass
 
 
 def kernel_info() -> dict:
@@ -153,8 +198,17 @@ DEFAULT_SETTINGS = {
 }
 
 
+def _settings_file() -> Path:
+    from .context import user_root
+
+    return user_root() / SETTINGS_FILE
+
+
 def load_settings() -> dict:
-    f = workspace() / SETTINGS_FILE
+    """The current user's settings (language, AI assistant; desktop also max_parallel_runs)."""
+    from .context import server_mode
+
+    f = _settings_file()
     data = json.loads(json.dumps(DEFAULT_SETTINGS))
     if f.exists():
         try:
@@ -166,7 +220,8 @@ def load_settings() -> dict:
                     data[k] = v
         except json.JSONDecodeError:
             pass
-    env_key = os.environ.get("SHOAL_ASSISTANT_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    # a key from the environment would be shared by every user of a server: desktop only
+    env_key = None if server_mode() else (os.environ.get("SHOAL_ASSISTANT_API_KEY") or os.environ.get("OPENAI_API_KEY"))
     if env_key and not data["assistant"].get("api_key"):
         data["assistant"]["api_key"] = env_key
         data["assistant"]["api_key_from_env"] = True
@@ -181,5 +236,8 @@ def save_settings(data: dict) -> dict:
         else:
             current[k] = v
     current.get("assistant", {}).pop("api_key_from_env", None)
-    (workspace() / SETTINGS_FILE).write_text(json.dumps(current, indent=2, ensure_ascii=False))
+    f = _settings_file()
+    tmp = f.with_suffix(".tmp")
+    tmp.write_text(json.dumps(current, indent=2, ensure_ascii=False))
+    tmp.replace(f)
     return current

@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "shoal-cli"
+dynamic = ["version"]
+description = "Command line for Shoal: submit, follow and download shelf-sea ecosystem model runs"
+readme = "README.md"
+requires-python = ">=3.9"
+license = { text = "GPL-3.0-or-later" }
+dependencies = ["httpx>=0.27,<1.0"]
+
+[project.scripts]
+shoal = "shoal_cli.main:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "shoal_cli.__version__" }
+
+[tool.setuptools.packages.find]
+include = ["shoal_cli*"]

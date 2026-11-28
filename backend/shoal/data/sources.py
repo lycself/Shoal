@@ -13,6 +13,8 @@ offline once fetched.
 from __future__ import annotations
 
 import hashlib
+import threading
+import os
 import functools
 import json
 import math
@@ -42,6 +44,30 @@ WOA_VARS = {
 }
 
 
+def _atomic_json(path: Path, data) -> None:
+    """Cache files are shared by every user: write them atomically, so nobody reads half a file."""
+    from ..storage import atomic_write_text
+
+    atomic_write_text(path, json.dumps(data))
+
+
+_flights: dict[tuple, threading.Lock] = {}
+_flights_lock = threading.Lock()
+
+
+def _single_flight(fn):
+    """Concurrent calls with the same arguments run one at a time: the second finds the first one's cache file
+    instead of downloading the same data again (two users asking for the same ERA5 point and year)."""
+    @functools.wraps(fn)
+    def wrapper(*args, **kwargs):
+        key = (fn.__name__, repr(args), repr(sorted((k, v) for k, v in kwargs.items() if not callable(v))))
+        with _flights_lock:
+            lock = _flights.setdefault(key, threading.Lock())
+        with lock:
+            return fn(*args, **kwargs)
+    return wrapper
+
+
 def _cache_file(kind: str, key: dict, ext: str = "json") -> Path:
     h = hashlib.sha1(json.dumps(key, sort_keys=True).encode()).hexdigest()[:16]
     d = cache_dir() / kind
@@ -67,6 +93,7 @@ ERA5_HOURLY = [
 ]
 
 
+@_single_flight
 def era5_hourly(lat: float, lon: float, year_start: int, year_end: int, progress: Progress = None) -> dict:
     """Hourly ERA5 at a point for whole years [year_start, year_end]. Cached per year."""
     out: dict[str, list] = {"time": []}
@@ -91,7 +118,7 @@ def era5_hourly(lat: float, lon: float, year_start: int, year_end: int, progress
                 "models": "era5",
             }
             data = _get_json(OPEN_METEO, params)["hourly"]
-            f.write_text(json.dumps(data))
+            _atomic_json(f, (data))
         for k in out:
             out[k].extend(data[k])
     _report(progress, "ERA5 完成", 1.0)
@@ -129,7 +156,7 @@ def era5_multi(points: list[tuple[float, float]], year: int, progress: Progress 
         for i, r in zip(idx, resp):
             data = r["hourly"]
             key = {"lat": round(points[i][0], 3), "lon": round(points[i][1], 3), "year": year, "vars": ERA5_HOURLY}
-            _cache_file("era5", key).write_text(json.dumps(data))
+            _atomic_json(_cache_file("era5", key), (data))
             results[i] = data
         time.sleep(6.0)
     _report(progress, "ERA5 完成", 1.0)
@@ -178,6 +205,7 @@ def era5_to_gotm_meteo(data: dict) -> list[str]:
 
 
 # ------------------------------------------------------------- bathymetry
+@_single_flight
 def etopo_grid(lat0: float, lat1: float, lon0: float, lon1: float, stride: int = 1) -> dict:
     """ETOPO altitude (m, negative below sea level) on a lat/lon box from ERDDAP."""
     key = {"box": [lat0, lat1, lon0, lon1], "stride": stride}
@@ -218,7 +246,7 @@ def etopo_grid(lat0: float, lat1: float, lon0: float, lon1: float, stride: int =
     for la, lo, alt in rows:
         z[li[la], lj[lo]] = alt if alt is not None else np.nan
     out = {"lat": lats, "lon": lons, "altitude": z.tolist()}
-    f.write_text(json.dumps(out))
+    _atomic_json(f, (out))
     return out
 
 
@@ -263,6 +291,7 @@ def _pad_levels(a: np.ndarray, n: int, axis: int) -> np.ndarray:
     return np.pad(a.astype(float), pad, constant_values=np.nan)
 
 
+@_single_flight
 def woa_profiles(lat: float, lon: float, variables: list[str], progress: Progress = None) -> dict:
     """Monthly climatological profiles at the nearest wet WOA 1° cell (OPeNDAP over plain HTTP).
 
@@ -303,10 +332,11 @@ def woa_profiles(lat: float, lon: float, variables: list[str], progress: Progres
             months.append(_fill_down(prof).tolist())
         out[var] = months
     _report(progress, "WOA 完成", 1.0)
-    f.write_text(json.dumps(out))
+    _atomic_json(f, (out))
     return out
 
 
+@_single_flight
 def woa_box(lat0: float, lat1: float, lon0: float, lon1: float, variables: list[str], progress: Progress = None) -> dict:
     """Monthly WOA23 1° fields on a lat/lon box (one OPeNDAP slice per variable and month, plain HTTP)."""
     from . import dap
@@ -338,8 +368,11 @@ def woa_box(lat0: float, lat1: float, lon0: float, lon1: float, variables: list[
             months.append(_pad_levels(field * factor, len(depth), 0))
         out[var] = np.stack(months)
     meta = {k: out[k] for k in ("lat", "lon", "depth")}
-    meta_f.write_text(json.dumps(meta))
-    np.savez_compressed(f, **{v: out[v] for v in variables})
+    # arrays first, then the metadata the reader checks for, each replaced atomically
+    tmp = f.with_name(f".{f.stem}.{os.getpid()}.{threading.get_ident()}.tmp.npz")
+    np.savez_compressed(tmp, **{v: out[v] for v in variables})
+    os.replace(tmp, f)
+    _atomic_json(meta_f, meta)
     _report(progress, "WOA 区域完成", 1.0)
     return out
 

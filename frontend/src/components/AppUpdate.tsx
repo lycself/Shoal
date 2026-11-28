@@ -99,7 +99,8 @@ export function UpdateSection() {
   const info = useAppInfo();
   const { toast } = useApp();
   const busy = useInfo((s) => s.busy);
-  if (!info) return null;
+  // a shared server is upgraded by its administrator (git pull + restart), not from a user's settings page
+  if (!info || (info as any).mode === "server") return null;
   const u = info.update;
   const checking = busy || u.phase === "checking";
   const working = u.phase === "downloading" || u.phase === "installing";

@@ -234,9 +234,20 @@ function GridView({ depth, nlev }: { depth: number; nlev: number }) {
 }
 
 function SiteEditor({ onClose, at }: { onClose: () => void; at?: { lat: number; lon: number } | null }) {
-  const { project, refreshProject, toast } = useApp();
+  const { project, refreshProject, toast, me } = useApp();
+  const server = me?.mode === "server";
   const p = project!;
   const [mode, setMode] = useState<"generated" | "case" | "import">("generated");
+  const [upload, setUpload] = useState<{ busy: boolean; result: { path: string; name: string } | null; error: string }>({ busy: false, result: null, error: "" });
+  const sendZip = async (file: File) => {
+    setUpload({ busy: true, result: null, error: "" });
+    try {
+      const res = await fetch(`/api/imports?name=${encodeURIComponent(file.name)}`, { method: "POST", headers: { "Content-Type": "application/zip" }, body: file });
+      const j = await res.json();
+      if (!res.ok) throw new Error(j.detail ?? res.statusText);
+      setUpload({ busy: false, result: j, error: "" });
+    } catch (e: any) { setUpload({ busy: false, result: null, error: e.message }); }
+  };
   const [s, setS] = useState<any>(at ? { ...p.site, kind: "generated", lat: at.lat, lon: at.lon, depth: null, name: fmtLatLon(at.lat, at.lon, 1) } : { ...p.site, kind: "generated" });
   const [path, setPath] = useState("");
   const save = async (site: any) => {
@@ -252,7 +263,8 @@ function SiteEditor({ onClose, at }: { onClose: () => void; at?: { lat: number; 
       <Btn onClick={onClose}>取消</Btn>
       {mode === "generated" && <Btn variant="primary" icon="cloud-download" onClick={() => save({ ...s, kind: "generated" })}>用开放数据生成</Btn>}
       {mode === "case" && <Btn variant="primary" icon="plug" onClick={() => save({ kind: "gotm_case", case: "nns_annual", name: "北海北部 PROVESS 1998（离线算例）" })}>使用离线算例</Btn>}
-      {mode === "import" && <Btn variant="primary" icon="folder-opened" disabled={!path} onClick={() => save({ kind: "imported", path, name: path.split("/").pop() })}>导入目录</Btn>}
+      {mode === "import" && !server && <Btn variant="primary" icon="folder-opened" disabled={!path} onClick={() => save({ kind: "imported", path, name: path.split("/").pop() })}>导入目录</Btn>}
+      {mode === "import" && server && <Btn variant="primary" icon="folder-opened" disabled={!upload.result} onClick={() => save({ kind: "imported", path: upload.result!.path, name: upload.result!.name })}>使用上传的设置</Btn>}
     </>}>
       <div className="col" style={{ gap: 12 }}>
         <Seg value={mode} options={[["generated", "任意海域（ERA5 + WOA23 + ETOPO）", "globe"], ["case", "离线算例", "plug"], ["import", "导入 GOTM 目录", "folder"]]} onChange={setMode} />
@@ -270,7 +282,17 @@ function SiteEditor({ onClose, at }: { onClose: () => void; at?: { lat: number; 
           </div>
         )}
         {mode === "case" && <Notice kind="plain">使用 GOTM 官方北海北部算例（PROVESS 1998，59.33°N 1.28°E，110 m）自带的气象与剖面，不需要联网。</Notice>}
-        {mode === "import" && (
+        {mode === "import" && server && (
+          <div className="col">
+            <div className="field"><label>上传 GOTM 设置（zip 压缩包，里面要有 gotm.yaml，不超过 200 MB）</label>
+              <input className="input" type="file" accept=".zip,application/zip" disabled={upload.busy} onChange={(e) => e.target.files?.[0] && sendZip(e.target.files[0])} /></div>
+            {upload.busy && <Notice kind="plain" icon="loading">正在上传并检查压缩包…</Notice>}
+            {upload.result && <Notice kind="info" icon="pass">已收到“{upload.result.name}”。点“使用上传的设置”替换站点。</Notice>}
+            {upload.error && <Notice kind="danger" icon="error">{upload.error}</Notice>}
+            <div className="soft small">在服务器上不能直接填写目录路径：把整个 GOTM 设置文件夹压缩成 zip 再上传，文件只保存在你自己的账号下。</div>
+          </div>
+        )}
+        {mode === "import" && !server && (
           <div className="col">
             <div className="field"><label>GOTM 设置目录（需包含 gotm.yaml）</label><input className="input mono" value={path} onChange={(e) => setPath(e.target.value)} placeholder="/Users/…/ecosmo-e2e/testcases/central_north_sea" /></div>
           </div>

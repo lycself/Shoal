@@ -10,37 +10,77 @@ import json
 from pathlib import Path
 from typing import Any
 
-from fastapi import Body, FastAPI, HTTPException, WebSocket, WebSocketDisconnect
+from fastapi import Body, FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse, PlainTextResponse
 
 from . import events, projects, results, yamlio
 from .config import FROZEN, REPO, kernel_info, load_settings, save_settings
+from .context import NoUserError, as_user, known_users, server_mode
 from .version import __version__
 from .ecosystem import builder, foodweb
 from .ecosystem.hosts import HOSTS, host_summary
-from .runner import get_runner
+from .auth import accounts
+from .auth.ratelimit import RateLimited
+from .auth.web import AuthMiddleware, rate_limited_response, router as auth_router
+from .admin.router import router as admin_router
+from .api_v1 import install_router, router as api_v1_router
+from .mcp import router as mcp_router
+from .oauth import grant_run_guard, router as oauth_router
+from .runner import get_runner, run_guards
+from .scheduler import Busy, heavy
+from . import storage
 from .threed import resources, shelf
 
-app = FastAPI(title="Shoal", version=__version__)
+# the interactive API docs would show every endpoint to anyone on the network: desktop only
+app = FastAPI(title="Shoal", version=__version__,
+              **({"docs_url": None, "redoc_url": None, "openapi_url": None} if server_mode() else {}))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
     allow_methods=["*"],
     allow_headers=["*"],
 )
+# outermost: binds the signed-in user (server mode) before anything else runs
+app.add_middleware(AuthMiddleware)
+app.include_router(auth_router)
+app.include_router(admin_router)
+app.include_router(oauth_router)
+app.include_router(api_v1_router)
+app.include_router(install_router)
+app.include_router(mcp_router)
 
 
 @app.on_event("startup")
 async def _startup() -> None:
+    import os
+
+    if not server_mode() and os.environ.get("SHOAL_PUBLIC_URL"):
+        # a public address but no login: almost certainly SHOAL_MODE=server is missing or mistyped
+        raise RuntimeError("设置了 SHOAL_PUBLIC_URL 却在桌面模式（无需登录）下启动：请检查 SHOAL_MODE=server 是否写对。")
     events.bind_loop(asyncio.get_running_loop())
-    get_runner()
+    if server_mode():
+        from .oauth import ensure_cli_client
+
+        ensure_cli_client()
+    get_runner().recover()
     _recover_interrupted()
     _seed_demo()
+    if server_mode():
+        storage.start_maintenance_thread()
 
 
 def _recover_interrupted() -> None:
     """A restart kills background jobs: reset states that would otherwise stay 'building' / 'running' forever."""
+    for u in known_users():
+        with as_user(u):
+            try:
+                _recover_user()
+            except Exception as e:  # noqa: BLE001 - one broken user root must not stop the server
+                print(f"recover {u.id} failed:", e)
+
+
+def _recover_user() -> None:
     from .sites.builder import load_site
 
     for p in projects.list_projects():
@@ -49,7 +89,10 @@ def _recover_interrupted() -> None:
             proj = projects._read(d / "project.json")
             proj["site_status"] = "ready" if load_site(d / "site") else "missing"
             projects._write(d / "project.json", proj)
+        live = {j.id for j in get_runner().active()}
         for r in projects.list_runs(p["id"]):
+            if r.get("job_id") in live:
+                continue  # put back in the queue by Runner.recover() (it may already have started)
             if r.get("status") in ("running", "queued"):
                 r["status"] = "failed"
                 r["error"] = "后端重启，运行被中断，请重新运行"
@@ -62,15 +105,63 @@ def _recover_interrupted() -> None:
                 shelf.save_study(p["id"], full)
 
 
+def _seed_user_demo(user: dict) -> None:
+    """A new server account starts with the offline demo project, like a fresh desktop install."""
+    import threading
+
+    from .auth.accounts import context_user
+
+    owner = context_user(user)
+
+    def work() -> None:
+        with as_user(owner):
+            try:
+                p = projects.create_project("离线演示：北海北部水柱", "offline_demo")
+                get_runner().build_site(p["id"])
+            except Exception as e:  # noqa: BLE001
+                print("seed demo for new user failed:", e)
+
+    threading.Thread(target=work, daemon=True, name="seed-demo").start()
+
+
+accounts.on_user_created.append(_seed_user_demo)
+run_guards.append(storage.run_guard)
+run_guards.append(grant_run_guard)
+accounts.on_user_disabled.append(lambda uid: get_runner().cancel_user(uid))
+
+
 def _seed_demo() -> None:
-    """First launch: create the offline demo project so the app is usable immediately."""
-    if projects.list_projects():
+    """First launch: create the offline demo project so the app is usable immediately (desktop; server users
+    get theirs when the account is created)."""
+    if server_mode() or projects.list_projects():
         return
     try:
         p = projects.create_project("离线演示：北海北部水柱", "offline_demo")
         get_runner().build_site(p["id"])
     except Exception as e:  # pragma: no cover
         print("seed demo failed:", e)
+
+
+@app.exception_handler(Busy)
+async def _busy(_, exc: Busy):
+    return JSONResponse(status_code=503, content={"detail": str(exc)}, headers={"Retry-After": "15"})
+
+
+@app.exception_handler(RateLimited)
+async def _rate_limited(_, exc: RateLimited):
+    return rate_limited_response(exc)
+
+
+@app.exception_handler(PermissionError)
+async def _forbidden(_, exc: PermissionError):
+    if isinstance(exc, NoUserError):
+        return JSONResponse(status_code=401, content={"detail": str(exc) or "请先登录"})
+    return JSONResponse(status_code=403, content={"detail": str(exc) or "没有权限"})
+
+
+@app.exception_handler(NoUserError)
+async def _no_user(_, exc: NoUserError):
+    return JSONResponse(status_code=401, content={"detail": str(exc) or "请先登录"})
 
 
 @app.exception_handler(KeyError)
@@ -108,12 +199,21 @@ def _active_jobs() -> int:
 def app_info() -> dict:
     from .desktop import state as desktop, updater
 
-    return {"version": __version__, "desktop": desktop.desktop, "frozen": FROZEN, "platform": updater.platform_key(),
-            "active_jobs": _active_jobs(), "update": updater.state()}
+    if server_mode():
+        return {"version": __version__, "mode": "server", "desktop": False, "frozen": FROZEN, "platform": "server",
+                "active_jobs": 0, "update": {"phase": "idle"}}
+    return {"version": __version__, "mode": "desktop", "desktop": desktop.desktop, "frozen": FROZEN,
+            "platform": updater.platform_key(), "active_jobs": _active_jobs(), "update": updater.state()}
+
+
+def _desktop_only() -> None:
+    if server_mode():
+        raise HTTPException(404, "Not Found")
 
 
 @app.post("/api/app/update/check")
 def app_update_check() -> dict:
+    _desktop_only()
     from .desktop import updater
 
     return updater.check()
@@ -121,6 +221,7 @@ def app_update_check() -> dict:
 
 @app.post("/api/app/update/install")
 def app_update_install() -> dict:
+    _desktop_only()
     from .desktop import state as desktop, updater
 
     n = _active_jobs()
@@ -133,6 +234,7 @@ def app_update_install() -> dict:
 
 @app.post("/api/app/update/dismiss")
 def app_update_dismiss() -> dict:
+    _desktop_only()
     from .desktop import updater
 
     updater.dismiss_result()
@@ -141,6 +243,7 @@ def app_update_dismiss() -> dict:
 
 @app.post("/api/app/quit")
 def app_quit(data: dict = Body(default={})) -> dict:
+    _desktop_only()
     from .desktop import state as desktop
 
     if not desktop.desktop:
@@ -154,7 +257,7 @@ def app_quit(data: dict = Body(default={})) -> dict:
 
 @app.get("/api/kernel")
 def kernel() -> dict:
-    return {"kernel": kernel_info(), "system": resources.system_info()}
+    return {"kernel": kernel_info(), "system": system()}
 
 
 @app.get("/api/settings")
@@ -162,15 +265,30 @@ def get_settings() -> dict:
     s = load_settings()
     a = s.get("assistant", {})
     a["has_key"] = bool(a.get("api_key"))
+    key = a.get("api_key") or ""
+    a["api_key_hint"] = f"{key[:3]}…{key[-4:]}" if len(key) > 10 else ""
     a["api_key"] = ""
+    if server_mode():  # the server's parallelism is the administrator's; show this user's share instead
+        s.pop("max_parallel_runs", None)
+        s["mode"] = "server"
     return s
 
 
 @app.put("/api/settings")
 def put_settings(data: dict = Body(...)) -> dict:
     a = data.get("assistant")
-    if isinstance(a, dict) and not a.get("api_key"):
-        a.pop("api_key", None)
+    if isinstance(a, dict):
+        if a.get("base_url"):
+            from .assistant.agent import check_base_url
+
+            check_base_url(str(a["base_url"]))
+        if not a.get("api_key"):
+            a.pop("api_key", None)
+        a.pop("has_key", None)
+        a.pop("api_key_hint", None)
+    data.pop("mode", None)
+    if server_mode():
+        data.pop("max_parallel_runs", None)
     save_settings(data)
     return get_settings()
 
@@ -219,18 +337,70 @@ def get_project(pid: str) -> dict:
 
 @app.patch("/api/projects/{pid}")
 def patch_project(pid: str, data: dict = Body(...)) -> dict:
+    site = data.get("site")
+    if server_mode() and isinstance(site, dict) and site.get("kind") == "imported":
+        from . import imports
+
+        imports.resolve(str(site.get("path", "")))  # only the user's own uploads
     return projects.update_project(pid, data)
+
+
+@app.post("/api/imports")
+async def upload_import(request: Request, name: str = "") -> dict:
+    """Upload a zipped GOTM set-up (request body = the zip) into the user's imports/ folder."""
+    from . import imports
+    from .auth.ratelimit import hit
+    from .context import current_user
+
+    uid = current_user().id
+    hit("upload", uid, 10)
+    try:
+        size = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        size = 0
+    storage.check_room(min(size, imports.MAX_UPLOAD), "上传")
+    result = await imports.receive_zip(request, name)
+    storage.after_run(uid)
+    return result
 
 
 @app.delete("/api/projects/{pid}")
 def delete_project(pid: str) -> dict:
+    projects.project_dir(pid)
+    get_runner().cancel_for(pid)
     projects.delete_project(pid)
+    _rescan()
     return {"ok": True}
+
+
+def _rescan() -> None:
+    from .context import current_user
+
+    storage.after_run(current_user().id)
 
 
 @app.post("/api/projects/{pid}/site/build")
 def build_site(pid: str) -> dict:
+    projects.project_dir(pid)  # someone else's project answers 404 before anything else is checked
+    storage.check_room(0, "构建站点")
     return get_runner().build_site(pid)
+
+
+@app.get("/api/trash")
+def trash_list() -> list:
+    return storage.list_trash()
+
+
+@app.post("/api/trash/empty")
+def trash_empty() -> dict:
+    return storage.empty_trash()
+
+
+@app.post("/api/trash/restore")
+def trash_restore(data: dict = Body(...)) -> dict:
+    r = storage.restore_trash(str(data.get("name", "")))
+    _rescan()
+    return r
 
 
 @app.get("/api/projects/{pid}/site/forcing")
@@ -314,7 +484,9 @@ def delete_experiment(pid: str, eid: str) -> dict:
 
 @app.post("/api/projects/{pid}/experiments/{eid}/run")
 def run_experiment(pid: str, eid: str, data: dict = Body(default={})) -> list:
-    exp = next(e for e in projects.list_experiments(pid) if e["id"] == eid)
+    exp = next((e for e in projects.list_experiments(pid) if e["id"] == eid), None)
+    if exp is None:
+        raise KeyError(f"实验不存在：{eid}")
     items = exp["items"]
     if data.get("only"):
         items = [i for i in items if i["config_id"] in data["only"]]
@@ -349,7 +521,10 @@ def patch_run(pid: str, rid: str, data: dict = Body(...)) -> dict:
 
 @app.delete("/api/projects/{pid}/runs/{rid}")
 def delete_run(pid: str, rid: str) -> dict:
+    projects.run_dir(pid, rid)
+    get_runner().cancel_for(pid, rid)
     projects.delete_run(pid, rid)
+    _rescan()
     return {"ok": True}
 
 
@@ -386,21 +561,25 @@ def run_variables(pid: str, rid: str) -> dict:
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/hovmoller")
+@heavy
 def run_hovmoller(pid: str, rid: str, var: str, start: str | None = None, end: str | None = None) -> dict:
     return results.hovmoller(_rd(pid, rid), var, start, end)
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/summary")
+@heavy
 def run_summary(pid: str, rid: str) -> dict:
     return results.summary(_rd(pid, rid), projects.get_run(pid, rid))
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/spectrum")
+@heavy
 def run_spectrum(pid: str, rid: str, start: str | None = None, end: str | None = None) -> dict:
     return results.size_spectrum(_rd(pid, rid), projects.get_run(pid, rid), start, end)
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/foodweb")
+@heavy
 def run_foodweb(pid: str, rid: str) -> dict:
     run = projects.get_run(pid, rid)
     g = foodweb.build_graph(run["spec"])
@@ -412,23 +591,27 @@ def run_foodweb(pid: str, rid: str) -> dict:
 
 
 @app.post("/api/projects/{pid}/results/timeseries")
+@heavy
 def res_timeseries(pid: str, data: dict = Body(...)) -> dict:
     return results.timeseries(_labelled(pid, data["run_ids"]), data["var"], data.get("mode", "integral"),
                               data.get("start"), data.get("end"))
 
 
 @app.post("/api/projects/{pid}/results/annual")
+@heavy
 def res_annual(pid: str, data: dict = Body(...)) -> dict:
     return results.annual_cycle(_labelled(pid, data["run_ids"]), data["var"], data.get("mode", "integral"),
                                 data.get("start"), data.get("end"))
 
 
 @app.post("/api/projects/{pid}/results/profiles")
+@heavy
 def res_profiles(pid: str, data: dict = Body(...)) -> dict:
     return results.profiles(_labelled(pid, data["run_ids"]), data["var"], data.get("months"), data.get("start"), data.get("end"))
 
 
 @app.post("/api/projects/{pid}/results/compare")
+@heavy
 def res_compare(pid: str, data: dict = Body(...)) -> dict:
     runs = []
     for rid in data["run_ids"]:
@@ -438,12 +621,14 @@ def res_compare(pid: str, data: dict = Body(...)) -> dict:
 
 
 @app.post("/api/projects/{pid}/results/difference")
+@heavy
 def res_difference(pid: str, data: dict = Body(...)) -> dict:
     return results.difference(_rd(pid, data["a"]), _rd(pid, data["b"]), data["var"], data.get("start"), data.get("end"))
 
 
 # ------------------------------------------------------------- research checks
 @app.get("/api/projects/{pid}/runs/{rid}/validation")
+@heavy
 def run_validation(pid: str, rid: str) -> dict:
     from . import analysis
 
@@ -451,6 +636,7 @@ def run_validation(pid: str, rid: str) -> dict:
 
 
 @app.get("/api/projects/{pid}/runs/{rid}/spinup")
+@heavy
 def run_spinup(pid: str, rid: str) -> dict:
     from . import analysis
 
@@ -466,6 +652,7 @@ def create_scan(pid: str, data: dict = Body(...)) -> dict:
 
 
 @app.get("/api/projects/{pid}/shelf/{sid}/regions")
+@heavy
 def shelf_regions(pid: str, sid: str) -> dict:
     from . import analysis
 
@@ -488,14 +675,23 @@ def list_jobs() -> list:
 
 @app.post("/api/jobs/{jid}/cancel")
 def cancel_job(jid: str) -> dict:
-    get_runner().cancel(jid)
+    try:
+        get_runner().cancel(jid)
+    except KeyError:
+        if server_mode():
+            raise  # another user's (or no) job: 404
     return {"ok": True}
 
 
 # ----------------------------------------------------------------- 3D shelf
 @app.get("/api/system")
 def system() -> dict:
-    return resources.system_info()
+    info = resources.system_info()
+    from .context import current_user
+
+    if server_mode() and not current_user().is_admin:  # machine details are the administrator's
+        info = {k: info[k] for k in ("max_parallel_runs", "gotm_available", "pygetm_available") if k in info}
+    return info
 
 
 @app.post("/api/projects/{pid}/shelf/plan")
@@ -530,6 +726,10 @@ def shelf_delete(pid: str, sid: str) -> dict:
 
 @app.post("/api/projects/{pid}/shelf/{sid}/start")
 def shelf_start(pid: str, sid: str, data: dict = Body(default={})) -> dict:
+    st = shelf.get_study(pid, sid)  # 404 for someone else's study before the quota check
+    if server_mode():
+        est = shelf.estimate_study(pid, st)
+        storage.check_room(int(float(est.get("disk_gb", 0)) * storage.GB), "这个陆架研究")
     return shelf.ShelfJob(get_runner(), pid, sid, data.get("only")).start()
 
 
@@ -569,6 +769,25 @@ def assistant_apply(data: dict = Body(...)) -> dict:
     return agent.apply_proposal(data)
 
 
+@app.get("/api/me/usage")
+def my_usage() -> dict:
+    """This user's share of the compute and (server mode) storage."""
+    from .context import current_user
+
+    uid = current_user().id
+    out = {"compute": get_runner().user_status(uid)}
+    if server_mode():  # desktop has no quota; scanning a large workspace for nothing would be wasted work
+        out["storage"] = storage.usage_summary(uid)
+    return out
+
+
+@app.get("/api/proposals")
+def list_proposals(status: str = "pending") -> list:
+    from . import ops
+
+    return ops.list_proposals(status or None)
+
+
 @app.post("/api/assistant/test")
 def assistant_test(data: dict = Body(default={})) -> dict:
     from .assistant import agent
@@ -579,12 +798,23 @@ def assistant_test(data: dict = Body(default={})) -> dict:
 # ------------------------------------------------------------------- events
 @app.websocket("/api/events")
 async def ws_events(ws: WebSocket) -> None:
+    from .context import current_user_or_none
+
     await ws.accept()
-    q = events.subscribe()
+    me = current_user_or_none()
+    q = events.subscribe(me.id if me else None)
+    token = ws.scope.get("state", {}).get("shoal_session_token")
     try:
         await ws.send_text(json.dumps({"event": "hello", "payload": {"jobs": get_runner().list()}}))
         while True:
-            msg = await q.get()
+            try:
+                msg = await asyncio.wait_for(q.get(), timeout=60)
+            except asyncio.TimeoutError:
+                # signed out, password changed or account disabled since the connection opened: stop streaming
+                if server_mode() and (not token or await asyncio.to_thread(accounts.session_user, token) is None):
+                    await ws.close(code=4401)
+                    return
+                continue
             batch = [msg]
             while not q.empty() and len(batch) < 50:
                 batch.append(q.get_nowait())
@@ -600,6 +830,19 @@ async def ws_events(ws: WebSocket) -> None:
     finally:
         events.unsubscribe(q)
 
+
+# CLI packages (Caddy serves them on the real server; this covers development and plain uvicorn)
+def _mount_downloads() -> None:
+    from fastapi.staticfiles import StaticFiles
+
+    from .api_v1 import downloads_dir
+
+    d = downloads_dir()
+    if d.is_dir():
+        app.mount("/downloads", StaticFiles(directory=d), name="downloads")
+
+
+_mount_downloads()
 
 # Serve a production build of the frontend if present (pnpm build)
 _dist = REPO / "frontend" / "dist"

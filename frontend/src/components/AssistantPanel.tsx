@@ -15,6 +15,7 @@ const SUGGEST = [
 const TOOL_LABEL: Record<string, string> = {
   list_projects: "列出项目", get_project: "读取项目", get_config: "读取配置", host_info: "查询宿主参数", propose_config_change: "生成修改提案",
   run_configs: "启动模拟", list_runs: "列出运行", compare_runs: "比较运行", variable_stats: "统计变量", list_output_variables: "列出输出变量", primer_search: "检索入门教程",
+  whoami: "查看账号与配额", run_status: "查看运行进度", run_log: "读取运行日志",
 };
 
 export default function AssistantPanel() {
@@ -31,6 +32,11 @@ export default function AssistantPanel() {
   const log = useRef<HTMLDivElement>(null);
   const convRef = useRef<string | null>(null);
   convRef.current = conv;
+  // configuration changes proposed by AI tools over MCP wait here for approval (assistant proposals show in the chat)
+  const [rev, setRev] = useState(0);
+  const pending = useAsync(() => api.get<any[]>("/proposals"), [rev, assistantOpen]);
+  useEffect(() => on("proposal", () => setRev((r) => r + 1)), []);
+  const external = (pending.data ?? []).filter((p) => p.source === "mcp");
 
   useEffect(() => {
     const off = on("assistant", (e) => {
@@ -72,6 +78,12 @@ export default function AssistantPanel() {
         <IconBtn icon="close" title="关闭" size="sm" onClick={toggleAssistant} />
       </div>
       <div className="assist-log" ref={log}>
+        {external.length > 0 && (
+          <div className="col" style={{ gap: 8 }}>
+            <div className="small muted">AI 工具（MCP）提交的配置修改，批准后才会生效：</div>
+            {external.map((p) => <Proposal key={p.id} p={p} onDone={() => setRev((r) => r + 1)} />)}
+          </div>
+        )}
         {!items.length && !ready && (
           <div className="col" style={{ gap: 10 }}>
             <b style={{ color: "var(--fg-strong)" }}>尚未配置 AI 服务</b>
@@ -101,13 +113,14 @@ export default function AssistantPanel() {
   );
 }
 
-function Proposal({ p }: { p: any }) {
+function Proposal({ p, onDone }: { p: any; onDone?: () => void }) {
   const { toast, bump } = useApp();
   const [status, setStatus] = useState(p.status);
   const act = async (reject: boolean) => {
     const r = await api.post("/assistant/apply", { id: p.id, reject });
     setStatus(r.status);
     if (!reject) { toast("已应用到配置", "ok"); bump(); }
+    onDone?.();
   };
   return (
     <div className="panel" style={{ borderColor: "var(--accent-line)" }}>

@@ -12,7 +12,9 @@ import ShelfPage from "./pages/ShelfPage";
 import PrimerPage from "./pages/PrimerPage";
 import { UpdateBanner, useAppInfo, useUpdateHash } from "./components/AppUpdate";
 import SettingsPage from "./pages/SettingsPage";
+import AdminPage from "./pages/AdminPage";
 import AssistantPanel from "./components/AssistantPanel";
+import AccountDialog from "./components/AccountDialog";
 
 const PAGES: { id: Page; label: string; icon: string; project?: boolean }[] = [
   { id: "home", label: "项目", icon: "home" },
@@ -36,7 +38,20 @@ export default function App() {
   const { page, setPage, project, jobs, collapsed, panelOpen, setPanelOpen, assistantOpen, theme, setTheme } = s;
   const [conn, setConn] = useState("connecting");
   const finished = useRef({ ok: 0, bad: 0 });
-  const [dialog, setDialog] = useState<"about" | "keys" | null>(null);
+  const [dialog, setDialog] = useState<"about" | "keys" | "account" | null>(null);
+  const me = s.me;
+  const server = me?.mode === "server";
+  // server mode: this user's disk usage in the status bar (quota warnings at 90 % and 100 %)
+  const [disk, setDisk] = useState<any>(null);
+  useEffect(() => {
+    if (!server) return;
+    let alive = true;
+    const load = () => api.get("/me/usage").then((u) => alive && setDisk(u.storage)).catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    const offRun = on("job", (j) => { if (["done", "failed"].includes(j.status)) setTimeout(load, 5000); });
+    return () => { alive = false; clearInterval(t); offRun(); };
+  }, [server]);
   // sidebar width while its edge is being dragged (null = not dragging, use the stored width)
   const [liveSide, setLiveSide] = useState<number | null>(null);
   const sideW = liveSide ?? (collapsed ? SIDE_COLLAPSED : s.sideWidth);
@@ -98,6 +113,10 @@ export default function App() {
         if (["done", "failed"].includes(j.status) && j.project === useApp.getState().projectId) s.refreshProject();
       }),
       on("project", () => s.refreshProject()),
+      on("proposal", (e) => {
+        if (e.proposal?.source === "mcp" && e.proposal.status === "pending")
+          s.toast(`AI 工具提交了对“${e.proposal.config_name}”的修改提案，批准后生效`, "info", { label: "查看", onClick: () => { if (!useApp.getState().assistantOpen) useApp.getState().toggleAssistant(); } });
+      }),
     ];
     const key = (e: KeyboardEvent) => {
       const mod = e.metaKey || e.ctrlKey;
@@ -122,7 +141,7 @@ export default function App() {
   const runningRuns = active.filter((j) => j.kind === "run").length;
   const meanProgress = active.length ? active.reduce((a, j) => a + (j.progress || 0), 0) / active.length : 0;
   const isProjectPage = PAGES.find((i) => i.id === page)?.project;
-  const Pg = { home: HomePage, site: SitePage, foodweb: FoodWebPage, experiments: ExperimentsPage, results: ResultsPage, shelf: ShelfPage, primer: PrimerPage, settings: SettingsPage }[page] ?? HomePage;
+  const Pg = { home: HomePage, site: SitePage, foodweb: FoodWebPage, experiments: ExperimentsPage, results: ResultsPage, shelf: ShelfPage, primer: PrimerPage, settings: SettingsPage, admin: AdminPage }[page] ?? HomePage;
   const k = s.kernel?.kernel;
   const stopAll = async () => { for (const j of active) await api.post(`/jobs/${j.id}/cancel`); };
 
@@ -133,7 +152,7 @@ export default function App() {
       { label: "项目概览", icon: "home", disabled: !project, onClick: () => setPage("home") },
       { label: "关闭项目", icon: "close", disabled: !project, onClick: () => { setPage("home"); s.openProject(null); } },
       { label: "移至回收站…", icon: "trash", disabled: !project, onClick: async () => {
-        if (!project || !(await ask(`将项目“${project.name}”移到回收站（workspace/trash）？可以从那里手动恢复。`, { danger: true, ok: "移到回收站" }))) return;
+        if (!project || !(await ask(server ? `将项目“${project.name}”移到回收站？回收站里的项目保留一段时间后自动清除。` : `将项目“${project.name}”移到回收站（workspace/trash）？可以从那里手动恢复。`, { danger: true, ok: "移到回收站" }))) return;
         await api.del(`/projects/${project.id}`); s.toast("已移到回收站", "ok"); setPage("home"); await s.openProject(null); s.refreshProjects();
       } },
       { type: "separator" },
@@ -195,6 +214,16 @@ export default function App() {
             </div>
           ))}
           <div className="nav-bottom">
+            {server && me?.user && (
+              <div className="nav-item" data-tip={collapsed ? `${me.user.display_name}（账号）` : "账号：显示名、密码、邮箱、命令行与 AI 工具授权"} onClick={() => setDialog("account")}>
+                <span className="nav-icon"><Icon name="account" /></span><span className="nav-label">{me.user.display_name}</span>
+              </div>
+            )}
+            {server && me?.user?.role === "admin" && (
+              <div className={`nav-item ${page === "admin" ? "active" : ""}`} data-tip={collapsed ? "服务器管理" : "分配算力和存储、管理账号"} onClick={() => navTo("admin")}>
+                <span className="nav-icon"><Icon name="organization" /></span><span className="nav-label">服务器管理</span>
+              </div>
+            )}
             {BOTTOM.map((it) => (
               <div key={it.id} className={`nav-item ${page === it.id ? "active" : ""}`} data-tip={collapsed ? it.label : undefined} onClick={() => navTo(it.id)}>
                 <span className="nav-icon"><Icon name={it.icon} /></span><span className="nav-label">{it.label}</span>
@@ -226,11 +255,18 @@ export default function App() {
         {project && <button className="status-item" onClick={() => setPage("site")}><Icon name="location" />{project.site_info?.name ?? project.site?.name}</button>}
         {project && project.site_status !== "ready" && <button className="status-item" onClick={() => setPage("site")}><Icon name="warning" />站点{project.site_status === "building" ? "构建中" : "未就绪"}</button>}
         <span className="grow" />
+        {server && disk && (
+          <button className={`status-item ${disk.level !== "ok" ? "warn" : ""}`} onClick={() => setPage("settings")}
+            data-tip={disk.level === "full" ? "磁盘配额已用完：删除旧运行或清空回收站后才能提交新的计算" : disk.level === "warn" ? "磁盘配额快用完了" : "你的磁盘用量 / 配额（含回收站）"}>
+            <Icon name={disk.level === "ok" ? "database" : "warning"} />磁盘 {disk.used_gb.toFixed(1)} / {disk.quota_gb} GB
+          </button>
+        )}
         <button className="status-item" onClick={() => setPanelOpen(!panelOpen)}>
           {active.length ? <><Icon name="sync" spin />{active.length} 个任务 · {Math.round(meanProgress * 100)}%<Progress value={meanProgress} style={{ width: 70, background: "rgba(255,255,255,.3)" }} /></> : <><Icon name="check-all" />任务队列空闲</>}
         </button>
         {k && <button className="status-item" onClick={() => setDialog("about")} title="计算内核"><Icon name="server-process" />GOTM {k.gotm?.split(" ")[0] ?? "?"} · FABM {k.fabm?.split(" ")[0] ?? "?"}</button>}
       </footer>
+      {dialog === "account" && <AccountDialog onClose={() => setDialog(null)} />}
       {dialog === "keys" && (
         <Modal title="键盘快捷键" icon="keyboard" onClose={() => setDialog(null)} width={460}>
           <table className="table">{SHORTCUTS.map(([a, b]) => <tr key={a}><td className="mono">{a}</td><td>{b}</td></tr>)}</table>
@@ -294,14 +330,42 @@ function MenuBar({ menus, title, children }: { menus: { label: string; items: ()
   );
 }
 
+function fmtWait(s?: number) {
+  if (s == null) return "";
+  if (s < 90) return "约 1 分钟";
+  if (s < 3600) return `约 ${Math.round(s / 60)} 分钟`;
+  return `约 ${(s / 3600).toFixed(1)} 小时`;
+}
+
 function TaskPanel({ onClose }: { onClose: () => void }) {
   const jobs = Object.values(useApp((s) => s.jobs)).sort((a, b) => (a.created < b.created ? 1 : -1));
+  // queue positions and waits change as other users' runs finish: refresh them while the panel is open
+  const [queue, setQueue] = useState<Record<string, any>>({});
+  const [usage, setUsage] = useState<any>(null);
+  useEffect(() => {
+    let alive = true;
+    const load = async () => {
+      try {
+        const [js, u] = await Promise.all([api.get<any[]>("/jobs"), api.get("/me/usage")]);
+        if (!alive) return;
+        setQueue(Object.fromEntries(js.filter((j) => j.queue_position).map((j) => [j.id, j])));
+        setUsage(u);
+      } catch { /* backend restarting */ }
+    };
+    load();
+    const t = setInterval(load, 8000);
+    return () => { alive = false; clearInterval(t); };
+  }, []);
+  const c = usage?.compute;
   const kindLabel: Record<string, [string, string]> = { run: ["运行", "play"], site: ["站点", "location"], shelf: ["陆架", "globe"] };
   return (
     <section className="bottom-panel">
       <div className="panel-head">
         <span className="panel-tab">任务</span>
         <span className="soft small">{jobs.filter((j) => j.status === "running").length} 运行 · {jobs.filter((j) => j.status === "queued").length} 排队 · 共 {jobs.length}</span>
+        {c && <span className="soft small" data-tip={c.mode === "dynamic" ? "动态分配：全站槽位在当前有任务的用户之间按权重平分，一个人时可以用满" : "手动分配：每人最多同时运行的数量由管理员设定"}>
+          · 全站 {c.global_running}/{c.global_slots} 个槽位在用{c.mode === "dynamic" ? `，你的份额 ${c.share || "—"}` : c.cap ? `，你最多同时 ${c.cap} 个` : ""}
+        </span>}
         <span className="grow" />
         <IconBtn icon="close" title="关闭面板" size="sm" onClick={onClose} />
       </div>
@@ -315,7 +379,9 @@ function TaskPanel({ onClose }: { onClose: () => void }) {
                 <td style={{ color: "var(--fg-strong)" }}>{j.label}</td>
                 <td><StatusBadge status={j.status} /></td>
                 <td>{j.status === "running" || j.status === "queued" ? <div className="row"><Progress value={j.progress} style={{ flex: 1 }} /><span className="soft small num">{Math.round(j.progress * 100)}%</span></div> : <span className="soft">–</span>}</td>
-                <td className={j.error ? "danger-text small" : "soft small"} style={{ maxWidth: 420 }}><div className="ellipsis" title={j.error ?? j.message}>{j.error ?? j.message}</div></td>
+                <td className={j.error ? "danger-text small" : "soft small"} style={{ maxWidth: 420 }}><div className="ellipsis" title={j.error ?? j.message}>
+                  {j.status === "queued" && queue[j.id] ? `排队第 ${queue[j.id].queue_position} 位，预计 ${fmtWait(queue[j.id].eta_start_s)}后开始` : (j.error ?? j.message)}
+                </div></td>
                 <td className="soft small num">{j.created.replace("T", " ")}</td>
                 <td>{(j.status === "running" || j.status === "queued") && <IconBtn icon="debug-stop" title="停止" danger size="sm" onClick={() => api.post(`/jobs/${j.id}/cancel`)} />}</td>
               </tr>

@@ -25,12 +25,17 @@ async function request<T>(method: string, path: string, body?: unknown): Promise
   const text = await res.text();
   if (!res.ok) {
     let msg = text;
+    let code = "";
     try {
       const j = JSON.parse(text);
       msg = typeof j.detail === "string" ? j.detail : JSON.stringify(j.detail ?? j);
+      code = j.code ?? "";
     } catch {
       /* plain text */
     }
+    // server mode: the session ended or a temporary password must be changed — the auth gate takes over
+    if ((res.status === 401 && !path.startsWith("/auth/")) || code === "must_change_password")
+      window.dispatchEvent(new CustomEvent("shoal-auth", { detail: code || "login_required" }));
     throw new ApiError(msg || `${res.status} ${res.statusText}`);
   }
   const ct = res.headers.get("content-type") || "";
@@ -92,9 +97,18 @@ export function connectEvents() {
     if (msg.event === "batch") msg.payload.forEach((m: any) => dispatch(m.event, m.payload));
     else dispatch(msg.event, msg.payload);
   };
-  ws.onclose = () => {
+  ws.onclose = (ev) => {
     setState("closed");
     ws = null;
+    // 4401: not signed in (server mode) — the auth gate shows the sign-in page; don't hammer the server
+    if (ev.code === 4401) { window.dispatchEvent(new CustomEvent("shoal-auth", { detail: "login_required" })); return; }
     setTimeout(connectEvents, 1500);
   };
+}
+
+export function disconnectEvents() {
+  const w = ws;
+  ws = null;
+  if (w) { w.onclose = null; w.close(); }
+  setState("closed");
 }

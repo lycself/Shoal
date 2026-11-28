@@ -7,7 +7,7 @@ import shutil
 
 import psutil
 
-from ..config import kernel_info, load_settings, workspace
+from ..config import kernel_info, workspace
 
 # Seconds of wall time per simulated year for one water column at 30 levels, dt=1800 s
 # (measured on Apple M2; scaled linearly with levels and 1/dt). Used when no 1D run of
@@ -15,6 +15,12 @@ from ..config import kernel_info, load_settings, workspace
 BASE_SEC_PER_YEAR = {"ersem": 2.4, "ecosmo": 0.5, "ergom": 0.35}
 HTL_FACTOR = {"none": 1.0, "e2e": 1.15, "mizer": 1.6}
 MB_PER_COLUMN_YEAR = 0.9  # monthly-mean output of ~150 variables on 30 levels
+
+
+def _slots() -> int:
+    from .. import serversettings
+
+    return serversettings.get("global_slots")
 
 
 def system_info() -> dict:
@@ -32,7 +38,7 @@ def system_info() -> dict:
         "cpu_logical": cpu, "cpu_physical": phys,
         "memory_total_gb": round(vm.total / 2**30, 1), "memory_available_gb": round(vm.available / 2**30, 1),
         "disk_free_gb": round(du.free / 2**30, 1),
-        "max_parallel_runs": int(load_settings().get("max_parallel_runs", max(1, cpu - 2))),
+        "max_parallel_runs": int(_slots()),
         "pygetm_available": info.get("pygetm_available", False),
         "gotm_available": info.get("gotm_available", False),
     }

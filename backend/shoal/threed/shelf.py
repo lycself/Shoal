@@ -16,13 +16,15 @@ import shutil
 import time
 import traceback
 import uuid
-from concurrent.futures import ThreadPoolExecutor, as_completed
+import hashlib
+from concurrent.futures import as_completed
 from pathlib import Path
 
 import numpy as np
 
 from .. import events, projects, yamlio
-from ..config import gotm_executable, kernel_env
+from ..context import as_user, check_id, current_user_or_none
+from ..config import gotm_executable, kernel_env, lower_priority
 from ..data import sources
 from ..ecosystem import builder
 from ..ecosystem.hosts import HOSTS
@@ -162,7 +164,10 @@ def list_studies(pid: str) -> list[dict]:
 
 
 def get_study(pid: str, sid: str) -> dict:
-    study = json.loads((shelf_dir(pid) / sid / "study.json").read_text())
+    f = shelf_dir(pid) / check_id(sid, "陆架研究") / "study.json"
+    if not f.exists():
+        raise KeyError(f"陆架研究不存在：{sid}")
+    study = json.loads(f.read_text())
     if study.get("status") == "done":
         # records finished before errors were cleared on completion may still carry a stale message
         study.pop("error", None)
@@ -171,7 +176,7 @@ def get_study(pid: str, sid: str) -> dict:
 
 
 def save_study(pid: str, study: dict) -> None:
-    d = shelf_dir(pid) / study["id"]
+    d = shelf_dir(pid) / check_id(study["id"], "陆架研究")
     d.mkdir(exist_ok=True)
     (d / "study.json").write_text(json.dumps(study, ensure_ascii=False, indent=1))
 
@@ -194,7 +199,7 @@ def create_study(pid: str, data: dict) -> dict:
 
 
 def delete_study(pid: str, sid: str) -> None:
-    shutil.rmtree(shelf_dir(pid) / sid, ignore_errors=True)
+    shutil.rmtree(shelf_dir(pid) / check_id(sid, "陆架研究"), ignore_errors=True)
 
 
 # --------------------------------------------------------------- running
@@ -203,6 +208,7 @@ class ShelfJob:
         from ..runner import Job
 
         self.runner = runner
+        self.owner = current_user_or_none()
         self.job = Job("shelf", pid, f"陆架集合：{get_study(pid, sid)['name']}", study_id=sid)
         self.pid, self.sid = pid, sid
         # rerun just these configs (e.g. after changing one), keeping the other configs' results
@@ -211,6 +217,7 @@ class ShelfJob:
     def start(self) -> dict:
         with self.runner.lock:
             self.runner.jobs[self.job.id] = self.job
+        self.runner._persist(self.job)
         threading_start(self.run)
         self.runner._emit(self.job)
         return self.job.to_dict()
@@ -221,6 +228,10 @@ class ShelfJob:
         self.runner._emit(self.job)
 
     def run(self) -> None:
+        with as_user(self.owner):
+            self._run()
+
+    def _run(self) -> None:
         job = self.job
         job.status = "running"
         job.started = _now()
@@ -274,7 +285,6 @@ class ShelfJob:
                 yamlio.dump(builder.build_fabm_yaml(spec), tmpl_dir / "fabm.yaml")
                 out_vars = select_output(describe_fabm(tmpl_dir / "fabm.yaml"))
                 results = []
-                workers = max(1, self.runner.pool._max_workers)
 
                 def one(item):
                     p, cdir, site = item
@@ -282,29 +292,46 @@ class ShelfJob:
                     rdir.mkdir(exist_ok=True)
                     shutil.copy2(tmpl_dir / "fabm.yaml", rdir / "fabm.yaml")
                     timing = sites.make_gotm_yaml(rdir, cdir, site, sim, host.fabm_inputs, host.nutrient_inputs, out_vars)
-                    import subprocess
+                    # a column finished earlier with exactly this set-up (e.g. before a restart) is not run again:
+                    # the digest covers every input file of the run and of the column, and the GOTM binary
+                    h = hashlib.sha256()
+                    for f in sorted(rdir.iterdir()) + sorted(cdir.glob("*.*")):
+                        if f.is_file() and f.name not in ("result.nc", "gotm.log", ".done", "restart.nc"):
+                            h.update(f.name.encode())
+                            h.update(f.read_bytes())
+                    st_exe = Path(exe).stat()
+                    h.update(f"{st_exe.st_size}:{st_exe.st_mtime_ns}".encode())
+                    digest = h.hexdigest()
+                    marker = rdir / ".done"
+                    if not (marker.exists() and marker.read_text() == digest and (rdir / "result.nc").exists()):
+                        import subprocess
 
-                    with open(rdir / "gotm.log", "w") as log:
-                        proc = subprocess.run([exe, "gotm.yaml"], cwd=rdir, stdout=log, stderr=subprocess.STDOUT, env=kernel_env())
-                    if proc.returncode != 0:
-                        return {"i": p["i"], "error": True}
+                        marker.unlink(missing_ok=True)
+                        t0 = time.time()
+                        with open(rdir / "gotm.log", "w") as log:
+                            proc = subprocess.Popen([exe, "gotm.yaml"], cwd=rdir, stdout=log, stderr=subprocess.STDOUT, env=kernel_env())
+                            lower_priority(proc.pid)
+                            rc = proc.wait()
+                        job.cpu_seconds += time.time() - t0
+                        if rc != 0:
+                            return {"i": p["i"], "error": True}
+                        marker.write_text(digest)
                     return {"i": p["i"], **_column_metrics(rdir, {"spec": spec, "timing": timing})}
 
-                with ThreadPoolExecutor(max_workers=workers) as ex:
-                    futs = [ex.submit(one, it) for it in valid]
-                    for fut in as_completed(futs):
-                        if job.cancel_requested:
-                            break
-                        try:
-                            results.append(fut.result())
-                        except Exception as e:
-                            results.append({"error": True, "message": str(e)})
-                        done += 1
-                        if done % 2 == 0 or done == n_total:
-                            self._progress(f"{cfg['name']}：已完成 {done}/{n_total} 个水柱", 0.25 + 0.75 * done / max(1, n_total))
+                # each column is a unit in the shared scheduler, so a big study takes its fair share of slots only
+                futs = [self.runner.scheduler.submit(self.owner, (lambda it=it: one(it)), job.id, cfg["name"], priority=1) for it in valid]
+                for fut in as_completed(futs):
                     if job.cancel_requested:
-                        for f in futs:
-                            f.cancel()
+                        break
+                    try:
+                        results.append(fut.result())
+                    except Exception as e:
+                        results.append({"error": True, "message": str(e)})
+                    done += 1
+                    if done % 2 == 0 or done == n_total:
+                        self._progress(f"{cfg['name']}：已完成 {done}/{n_total} 个水柱", 0.25 + 0.75 * done / max(1, n_total))
+                if job.cancel_requested:
+                    self.runner.scheduler.cancel_queued(job.id)
                 if job.cancel_requested:
                     break  # keep this config's previous results instead of overwriting them with a partial set
                 by_i = {p["i"]: p for p in pts}
@@ -337,8 +364,15 @@ class ShelfJob:
             study["error"] = str(e)
             save_study(self.pid, study)
         job.finished = _now()
+        self.runner._persist(job)
         self.runner._emit(job)
         events.emit("shelf", {"project": self.pid, "study": self.sid})
+        try:
+            from .. import storage
+
+            storage.after_run(job.user_id)
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def threading_start(fn) -> None:
@@ -367,7 +401,7 @@ def _column_metrics(rdir: Path, run: dict) -> dict:
 
 
 def study_results(pid: str, sid: str) -> dict:
-    d = shelf_dir(pid) / sid
+    d = shelf_dir(pid) / check_id(sid, "陆架研究")
     out = []
     from ..results import ZOO_NAMES
 
