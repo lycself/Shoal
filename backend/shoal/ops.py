@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import copy
 import re
+import threading
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -140,12 +141,10 @@ def whoami() -> dict:
         out["compute"] = get_runner().user_status(u.id)
     except AttributeError:
         pass
-    try:
+    if server_mode():
         from . import storage
 
         out["storage"] = storage.usage_summary(u.id)
-    except (ImportError, AttributeError):
-        pass
     return out
 
 
@@ -353,22 +352,33 @@ def cancel_runs(project_id: str, run_ids: list[str]) -> dict:
     return {"cancelled": done}
 
 
-@tool("wait_runs", "等待运行结束，最多等 max_seconds 秒；到时间就返回当前进度，可再次调用接着等", scope="read", assistant=False,
-      properties={"project_id": PID, "run_ids": RID_LIST, "max_seconds": {"type": "integer", "default": 120}},
+# each waiting call holds one of the web server's worker threads: only a few may wait at once
+_WAITERS = threading.BoundedSemaphore(8)
+
+
+@tool("wait_runs", "等待运行结束，最多等 max_seconds 秒（上限 300）；到时间就返回当前进度和预计剩余时间，可再次调用接着等",
+      scope="read", assistant=False,
+      properties={"project_id": PID, "run_ids": RID_LIST, "max_seconds": {"type": "integer", "default": 60}},
       required=("project_id", "run_ids"))
-def wait_runs(project_id: str, run_ids: list[str], max_seconds: int = 120) -> dict:
-    limit = max(1, min(int(max_seconds), 600))
+def wait_runs(project_id: str, run_ids: list[str], max_seconds: int = 60) -> dict:
+    limit = max(1, min(int(max_seconds), 300))
     t0 = time.time()
-    while True:
-        st = run_status(project_id, run_ids)
-        pending = [r for r in st if r["status"] in ("queued", "running")]
-        if not pending or time.time() - t0 >= limit:
-            return {"finished": not pending, "waited_s": round(time.time() - t0), "runs": st}
-        time.sleep(min(5.0, max(0.5, limit - (time.time() - t0))))
+    if not _WAITERS.acquire(blocking=False):
+        return {"finished": False, "waited_s": 0, "runs": run_status(project_id, run_ids),
+                "note": "服务器上同时等待的请求太多，这次没有等待；请过一会儿再调用"}
+    try:
+        while True:
+            st = run_status(project_id, run_ids)
+            pending = [r for r in st if r["status"] in ("queued", "running")]
+            if not pending or time.time() - t0 >= limit:
+                return {"finished": not pending, "waited_s": round(time.time() - t0), "runs": st}
+            time.sleep(min(5.0, max(0.5, limit - (time.time() - t0))))
+    finally:
+        _WAITERS.release()
 
 
 @tool("download_run", "生成运行结果 result.nc 的下载链接（10 分钟内有效），可只取部分变量和时段；用 curl 等工具下载到本地",
-      scope="run", assistant=False, properties={
+      scope="read", assistant=False, properties={
           "project_id": PID, "run_id": S, "vars": {"type": "array", "items": S, "description": "只要这些变量（留空 = 全部）"},
           "time": {"type": "string", "description": "时段，如 2015:2017 或 2015-03-01:2015-09-30"}}, required=("project_id", "run_id"))
 def download_run(project_id: str, run_id: str, vars: list[str] | None = None, time: str | None = None) -> dict:  # noqa: A002

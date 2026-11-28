@@ -139,7 +139,15 @@ def submit_runs(pid: str, data: dict = Body(...)) -> list:
 @router.get("/projects/{pid}/runs")
 def list_runs(pid: str) -> list:
     need("read")
-    return ops.run_status(pid, None)
+    from .runner import get_runner
+
+    queue = get_runner().queue_info()
+    out = []
+    for r in projects.list_runs(pid):
+        b = ops._run_brief(r)
+        b.update(queue.get(r.get("job_id"), {}))
+        out.append(b)
+    return out
 
 
 @router.get("/projects/{pid}/runs/{rid}")

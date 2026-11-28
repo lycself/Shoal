@@ -16,6 +16,7 @@ import os
 import re
 import secrets
 import uuid
+from contextvars import ContextVar
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -47,11 +48,16 @@ def _sha(s: str) -> str:
 
 
 # ------------------------------------------------------------------ addresses
+REQUEST_BASE: ContextVar[str | None] = ContextVar("shoal_request_base", default=None)
+
+
 def base_url(scope_or_request=None) -> str:
-    """The public origin: SHOAL_PUBLIC_URL, else what the request says (development)."""
+    """The public origin: SHOAL_PUBLIC_URL, else what the current request says (development)."""
     env = os.environ.get("SHOAL_PUBLIC_URL", "").rstrip("/")
-    if env or scope_or_request is None:
-        return env or "http://127.0.0.1:8765"
+    if env:
+        return env
+    if scope_or_request is None:
+        return REQUEST_BASE.get() or "http://127.0.0.1:8765"
     scope = scope_or_request.scope if hasattr(scope_or_request, "scope") else scope_or_request
     h = Headers(scope=scope)
     host = h.get("x-forwarded-host") or h.get("host") or "127.0.0.1:8765"
@@ -226,6 +232,8 @@ def exchange(form: dict, base: str) -> dict:
                 raise OAuthError("invalid_grant", "资源地址不匹配。")
         if kind == "code":
             extra = db.loads(t["extra"], {})
+            if form.get("client_id", "") != extra.get("client_id"):
+                raise OAuthError("invalid_grant", "客户端不匹配。")
             verifier = form.get("code_verifier", "")
             challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
             if not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier) or not secrets.compare_digest(challenge, extra.get("challenge", "")) \

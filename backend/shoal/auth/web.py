@@ -128,10 +128,14 @@ class AuthMiddleware:
                 return await oauth.challenge(scope, receive, send, "需要访问令牌")
         if user is None and not _is_public(path):
             return await _deny(scope, receive, send, 401, "请先登录。", "login_required")
+        from ..oauth import REQUEST_BASE, base_url
+
         tok = set_user(user)
+        btok = REQUEST_BASE.set(base_url(scope))  # links made inside the request (signed downloads) use this origin
         try:
             await self.app(scope, receive, send)
         finally:
+            REQUEST_BASE.reset(btok)
             reset_user(tok)
 
 

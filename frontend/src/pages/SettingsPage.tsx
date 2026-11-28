@@ -20,7 +20,7 @@ export default function SettingsPage() {
   if (!form) return <Loading />;
   const a = form.assistant;
   const setA = (k: string, v: any) => setForm({ ...form, assistant: { ...a, [k]: v } });
-  const save = async () => { const r = await api.put("/settings", form); setForm(structuredClone(r)); setSaved(JSON.stringify(r)); toast(server ? "设置已保存" : "设置已保存（并行数在重启后端后生效）", "ok"); };
+  const save = async () => { const r = await api.put("/settings", form); setForm(structuredClone(r)); setSaved(JSON.stringify(r)); toast("设置已保存", "ok"); };
   const sys = kernel?.system, k = kernel?.kernel;
   return (
     <div className="page settings-page" style={{ maxWidth: 960 }}>

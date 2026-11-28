@@ -646,14 +646,14 @@ Socriva 的实现在 `XMU_AI_Course/apps/api/app/modules/mcp/`（`oauth.py`、`r
 
 | 权限 | 工具 |
 | --- | --- |
-| `read` | `whoami`（身份、配额、并行上限、排队情况）、`list_projects`、`get_project`、`get_config`、`host_info`（文献默认参数）、`list_runs`、`run_status`、`run_log`（gotm.log 末尾若干行）、`list_output_variables`、`variable_stats`、`compare_runs`、`primer_search` |
-| `run` | `create_config`（只能另存为新配置）、`run_configs`、`create_scan`、`cancel_runs`、`wait_runs`、`download_run` |
+| `read` | `whoami`（身份、配额、并行上限、排队情况）、`list_projects`、`get_project`、`get_config`、`host_info`（文献默认参数）、`list_runs`、`run_status`、`run_log`（gotm.log 末尾若干行）、`list_output_variables`、`variable_stats`、`compare_runs`、`primer_search`、`wait_runs`、`download_run`（下载是只读操作） |
+| `run` | `create_config`（只能另存为新配置）、`run_configs`、`create_scan`、`cancel_runs` |
 | `write` | `update_config`、`delete_runs`、`delete_project`（都进回收站） |
 
 - **工具的规则**：
   - 返回给 AI 的只有摘要（月均值、极值、相对差异），不返回完整的时间序列。每次返回控制在大约 4k token 以内。
   - `download_run` 返回一个**有效期 10 分钟的签名下载链接**（见 §12.4），可以只取部分变量和时段。AI 用自己的工具（比如 curl）下载到用户本地。
-  - `wait_runs` 有一个 `max_seconds` 参数，默认 120 秒、最长 600 秒。到时间就返回当前进度和预计剩余时间，AI 可以再次调用接着等。在这台旧 CPU 上，一次运行可能要十几分钟。
+  - `wait_runs` 有一个 `max_seconds` 参数，默认 60 秒、最长 300 秒；同时等待的请求最多 8 个，避免占满网页服务的工作线程。到时间就返回当前进度和预计剩余时间，AI 可以再次调用接着等。在这台旧 CPU 上，一次运行可能要十几分钟。
   - **没有 `write` 权限时修改配置**，会生成一个**提案**，用户在网页上批准后才生效。提案按用户持久化保存（见 §6.4）。
 - **资源**：入门教程的各章暴露为 `shoal://primer/<章节>`，AI 解释物理过程时可以引用原文。
 - **调用记录**：每个令牌的每次调用都写进 `api_calls` 表（时间、工具或接口、参数摘要、结果状态）。参数摘要会截断，不记录任何密钥。用户可以在授权管理里查看自己的调用记录；管理员只能看到调用次数。

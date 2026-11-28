@@ -742,12 +742,8 @@ def my_usage() -> dict:
 
     uid = current_user().id
     out = {"compute": get_runner().user_status(uid)}
-    try:
-        from . import storage
-
+    if server_mode():  # desktop has no quota; scanning a large workspace for nothing would be wasted work
         out["storage"] = storage.usage_summary(uid)
-    except (ImportError, AttributeError):
-        pass
     return out
 
 

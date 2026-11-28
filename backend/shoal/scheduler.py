@@ -307,8 +307,9 @@ def heavy(fn):
     @functools.wraps(fn)
     def wrapper(*a, **kw):
         sem = ANALYSIS._get()  # released on the same semaphore even if the setting changes meanwhile
-        if not sem.acquire(timeout=600):
-            raise RuntimeError("服务器繁忙：结果分析排队超过 10 分钟，请稍后再试")
+        # waiting holds one of the web server's worker threads: give up after a minute instead of piling up
+        if not sem.acquire(timeout=60):
+            raise RuntimeError("服务器繁忙：有很多结果分析在排队，请过一会儿再试")
         try:
             return fn(*a, **kw)
         finally:
