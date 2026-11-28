@@ -45,10 +45,10 @@ function Users() {
     <>
       <table className="table">
         <thead><tr>
-          <th>用户</th><th style={{ width: 70 }}>状态</th><th style={{ width: 170 }}>磁盘</th><th style={{ width: 90 }}>项目 / 运行</th>
-          <th style={{ width: 100 }}>运行中 / 排队</th><th style={{ width: 90 }} data-tip="最近 30 天所有运行的 CPU 时长">30 天 CPU 时</th>
-          <th style={{ width: 150 }}>{mode === "manual" ? "并行上限" : "权重 / 保证 / 封顶"}</th><th style={{ width: 90 }} data-tip="命令行 / AI 工具授权数 · 最近 30 天调用次数">授权 · 调用</th>
-          <th style={{ width: 120 }}>最后登录</th><th style={{ width: 120 }} />
+          <th>用户</th><th style={{ width: 56 }}>状态</th><th style={{ width: 130 }}>磁盘</th><th style={{ width: 80 }}>项目 / 运行</th>
+          <th style={{ width: 90 }}>运行中 / 排队</th><th style={{ width: 76 }} data-tip="最近 30 天所有运行的 CPU 时长">30 天 CPU 时</th>
+          <th style={{ width: 120 }}>{mode === "manual" ? "并行上限" : "权重 / 保证 / 封顶"}</th><th style={{ width: 70 }} data-tip="命令行 / AI 工具授权数 · 最近 30 天调用次数">授权 · 调用</th>
+          <th style={{ width: 84 }}>最后登录</th><th style={{ width: 64 }} />
         </tr></thead>
         <tbody>
           {(list.data ?? []).map((u) => (
@@ -66,8 +66,8 @@ function Users() {
                 ? (u.run_cap ?? <span className="soft">默认 {res.data?.settings?.default_run_cap}</span>)
                 : <>{u.weight ?? <span className="soft">{res.data?.settings?.default_weight}</span>} / {u.pinned_slots ?? 0} / {u.run_cap ?? "—"}</>}</td>
               <td className="small num">{u.grants} · {u.calls_30d}</td>
-              <td className="soft small num">{when(u.last_login_at)}</td>
-              <td className="row" style={{ gap: 2 }}>
+              <td className="soft small num" title={when(u.last_login_at)}>{u.last_login_at ? when(u.last_login_at).slice(5) : "—"}</td>
+              <td><div className="row wrap" style={{ gap: 2 }}>
                 <IconBtn icon="settings" size="sm" title="分配算力和存储" onClick={() => setEdit({ ...u })} />
                 <IconBtn icon="mail" size="sm" title="修改邮箱（学生毕业后邮箱失效时）" onClick={() => setEmail({ id: u.id, email: u.email, name: u.display_name })} />
                 <IconBtn icon="key" size="sm" title="重置密码：临时密码只发到用户邮箱，你看不到" onClick={async () => {
@@ -80,7 +80,7 @@ function Users() {
                     act(() => api.post(`/admin/users/${u.id}/status`, { status: "disabled" }), "已停用");
                   }} />
                   : <IconBtn icon="pass" size="sm" title="启用账号" onClick={() => act(() => api.post(`/admin/users/${u.id}/status`, { status: "active" }), "已启用")} />)}
-              </td>
+              </div></td>
             </tr>
           ))}
         </tbody>
@@ -148,7 +148,9 @@ function Resources() {
             : "手动：每人最多同时运行的数量固定（在“用户”页逐个设置，没设的用下面的默认值）；所有人的上限加起来超过全站槽位时排队。"}</span>
           <span className="label">全站并行运行数</span>
           <span className="control">{num("global_slots")}<span className="unit">个（1–{max}）</span></span>
-          <span /><span className="hint">本机 {hw.cpu_physical} 物理核 / {hw.cpu_logical} 线程；一个运行占一个线程。超过 {hw.cpu_physical} 个运行时会共用物理核：单个运行变慢，总吞吐量只略有提高。</span>
+          <span /><span className="hint">本机 {hw.cpu_physical} 物理核 / {hw.cpu_logical} 线程；一个运行占一个线程。{hw.cpu_logical > hw.cpu_physical
+            ? `超过 ${hw.cpu_physical} 个运行时会共用物理核（超线程）：单个运行变慢，总吞吐量只略有提高。`
+            : "留出的线程给网页、结果分析和系统。"}</span>
           {f.compute_mode === "manual" ? <><span className="label">新用户默认上限</span><span className="control">{num("default_run_cap")}<span className="unit">个</span></span></>
             : <><span className="label">默认权重</span><span className="control">{num("default_weight", 0.5)}<span className="unit" /></span></>}
           <span className="label">同时进行的结果分析</span><span className="control">{num("analysis_concurrency")}<span className="unit">个</span></span>
