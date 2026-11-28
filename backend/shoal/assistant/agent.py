@@ -31,9 +31,39 @@ SYSTEM = """你是 Shoal 的科研助手，帮助学生和同行理解并使用�
 需要修改配置时调用 propose_config_change 生成提案，由用户批准；不要声称已修改。"""
 
 
+def check_base_url(url: str) -> None:
+    """Server mode: the server itself calls this address, so a user must not point it at the server's own
+    network (localhost services, the campus LAN, link-local metadata endpoints). Hosts the administrator lists in
+    SHOAL_ASSISTANT_ALLOWED_HOSTS (e.g. a group's own Ollama box) are allowed."""
+    import ipaddress
+    import os
+    import socket
+    from urllib.parse import urlsplit
+
+    from ..context import server_mode
+
+    if not server_mode() or not url:
+        return
+    p = urlsplit(url)
+    if p.scheme not in ("http", "https") or not p.hostname:
+        raise ValueError("接口地址必须以 http:// 或 https:// 开头")
+    allowed = {h.strip().lower() for h in os.environ.get("SHOAL_ASSISTANT_ALLOWED_HOSTS", "").split(",") if h.strip()}
+    if p.hostname.lower() in allowed:
+        return
+    try:
+        addrs = {ai[4][0] for ai in socket.getaddrinfo(p.hostname, p.port or (443 if p.scheme == "https" else 80))}
+    except OSError:
+        raise ValueError(f"无法解析接口地址的主机名：{p.hostname}") from None
+    for a in addrs:
+        ip = ipaddress.ip_address(a.split("%")[0])
+        if ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast or ip.is_unspecified:
+            raise ValueError("服务器上的 AI 助手不能使用内网或本机地址；需要用课题组自己的模型服务时，请管理员把它加入 SHOAL_ASSISTANT_ALLOWED_HOSTS。")
+
+
 def _client(cfg: dict):
     from openai import OpenAI
 
+    check_base_url(cfg.get("base_url") or "")
     return OpenAI(base_url=cfg.get("base_url") or None, api_key=cfg.get("api_key") or "none", timeout=120)
 
 
@@ -44,7 +74,7 @@ def test_connection(data: dict) -> dict:
         r = _client(cfg).chat.completions.create(model=cfg["model"], messages=[{"role": "user", "content": "回复 OK"}], max_tokens=5)
         return {"ok": True, "reply": r.choices[0].message.content}
     except Exception as e:
-        return {"ok": False, "error": str(e)}
+        return {"ok": False, "error": str(e)[:300]}
 
 
 def _configured(cfg: dict) -> bool:

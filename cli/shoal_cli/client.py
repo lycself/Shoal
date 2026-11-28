@@ -37,12 +37,14 @@ def _message(r: httpx.Response) -> str:
 
 
 class Client:
-    def __init__(self, prof: dict, save: Callable[[dict], None] | None = None, http: httpx.Client | None = None) -> None:
+    def __init__(self, prof: dict, save: Callable[[dict], None] | None = None, http: httpx.Client | None = None,
+                 reload: Callable[[], dict] | None = None) -> None:
         if not prof.get("server"):
             raise NeedLogin("还没有设置服务器：运行 shoal login <服务器地址>")
         self.prof = prof
         self.base = prof["server"].rstrip("/")
         self.save = save or (lambda p: None)
+        self.reload = reload
         self.http = http or httpx.Client(timeout=httpx.Timeout(60.0, read=600.0), follow_redirects=True,
                                          headers={"User-Agent": f"shoal-cli/{__version__}"})
 
@@ -58,6 +60,12 @@ class Client:
         r = self.http.post(self.base + "/oauth/token", data={"grant_type": "refresh_token", "refresh_token": rt,
                                                             "client_id": "shoal-cli", "resource": self.base + "/api/v1"})
         if r.status_code != 200:
+            # another shoal process may have refreshed a moment ago: adopt the tokens it saved
+            if self.reload:
+                fresh = self.reload()
+                if fresh.get("refresh_token") and fresh.get("refresh_token") != rt:
+                    self.prof.update({k: fresh[k] for k in ("access_token", "refresh_token", "expires_at") if k in fresh})
+                    return True
             return False
         t = r.json()
         self.prof.update({"access_token": t["access_token"], "refresh_token": t.get("refresh_token", rt),

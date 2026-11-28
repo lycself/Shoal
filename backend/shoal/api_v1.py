@@ -270,11 +270,17 @@ def download(pid: str, rid: str, vars: str = "", time: str = ""):  # noqa: A002
 def _secret() -> bytes:
     f = workspace() / "secret.key"
     if not f.exists():
-        f.write_bytes(secrets.token_bytes(32))
-        try:
-            os.chmod(f, 0o600)
-        except OSError:
+        try:  # O_EXCL: two first requests at once must not each write their own key
+            fd = os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            with os.fdopen(fd, "wb") as out:
+                out.write(secrets.token_bytes(32))
+        except FileExistsError:
             pass
+    for _ in range(50):
+        key = f.read_bytes()
+        if len(key) == 32:
+            return key
+        time.sleep(0.01)  # the other request is still writing it
     return f.read_bytes()
 
 

@@ -130,6 +130,7 @@ def import_site(site_dir: Path, src: Path) -> dict:
         if f.is_file() and f.suffix not in (".nc",):
             shutil.copy2(f, site_dir / f.name)
     g = yamlio.load(site_dir / "gotm.yaml")
+    check_setup_files(g, site_dir)
     loc = g.get("location", {})
     t = g.get("time", {})
     y0 = int(str(t.get("start", "2000"))[:4])
@@ -288,6 +289,8 @@ def make_gotm_yaml(run_dir: Path, site_dir: Path, site: dict, sim: dict, host_in
         ep["h"]["constant_value"] = 0.0
         g["bottom"]["h0b"] = float(sim.get("bottom_roughness", 0.005))
     else:
+        if site["kind"] == "imported":
+            check_setup_files(g, site_dir)
         # use the case's own files by absolute path
         _absolutize_files(g, site_dir)
         if site["kind"] == "gotm_case":
@@ -398,6 +401,40 @@ def _absolutize_files(node, base: Path) -> None:
     elif isinstance(node, list):
         for v in node:
             _absolutize_files(v, base)
+
+
+def check_setup_files(g, site_dir: Path) -> None:
+    """Server mode: every file an imported set-up names must be one of its own files.
+
+    An uploaded gotm.yaml could otherwise point GOTM (or the case re-dating step) at another user's data with an
+    absolute path or ../.., and the values would end up in a result file the uploader can download."""
+    from ..context import inside, server_mode
+
+    if not server_mode():
+        return
+    bad: list[str] = []
+
+    def visit(node):
+        if isinstance(node, dict):
+            for k, v in node.items():
+                if k in ("file", "yaml_file") and isinstance(v, str) and v:
+                    p = Path(v)
+                    try:
+                        if p.is_absolute() or ".." in p.parts:
+                            raise KeyError(v)
+                        inside(site_dir / p, site_dir)
+                    except KeyError:
+                        bad.append(v)
+                else:
+                    visit(v)
+        elif isinstance(node, list):
+            for v in node:
+                visit(v)
+
+    visit(g)
+    if bad:
+        raise ValueError("导入的 GOTM 设置里有指向设置目录以外的文件路径（服务器上不允许）：" + "、".join(bad[:5])
+                         + "。请把用到的文件都放进上传的文件夹，并在 gotm.yaml 里写文件名。")
 
 
 def _relativize_files(node, run_dir: Path) -> None:

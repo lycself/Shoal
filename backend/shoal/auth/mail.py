@@ -113,6 +113,13 @@ def notice_email_changed(old: str, new: str, username: str) -> None:
                      f"账号 {username} 的邮箱已改为 {new}。如果不是你本人操作，请立即联系管理员。\n\n— {_site()}")
 
 
+def notice_email_changed_by_admin(old: str, new: str, username: str) -> None:
+    text = (f"管理员把账号 {username} 的邮箱从 {old} 改成了 {new}。以后验证码和通知都会发到新邮箱。"
+            f"如果不是你本人请求的，请立即联系课题组的服务器管理员。\n\n— {_site()}")
+    send_best_effort(old, "Shoal 账号邮箱已被管理员修改", text)
+    send_best_effort(new, "Shoal 账号邮箱已被管理员修改", text)
+
+
 def notice_password_changed(to: str, username: str) -> None:
     send_best_effort(to, "Shoal 密码已修改",
                      f"账号 {username} 的密码刚刚被修改，所有设备已退出登录。如果不是你本人操作，请立即找回密码或联系管理员。\n\n— {_site()}")

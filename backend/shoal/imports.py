@@ -21,6 +21,10 @@ MAX_FILES = 2000
 
 
 async def receive_zip(request, filename: str = "") -> dict:
+    from starlette.concurrency import run_in_threadpool
+
+    from . import storage
+
     d = imports_dir()
     iid = uuid.uuid4().hex[:10]
     zpath = d / f"{iid}.zip"
@@ -34,7 +38,15 @@ async def receive_zip(request, filename: str = "") -> dict:
                 f.write(chunk)
         if total == 0:
             raise ValueError("没有收到文件")
-        return extract(zpath, d / iid, filename)
+        # unpacking up to 1 GB must not block the event loop (every other request would wait)
+        result = await run_in_threadpool(extract, zpath, d / iid, filename)
+        size = await run_in_threadpool(storage.dir_size, d / iid)
+        try:
+            storage.check_room(size, "这个压缩包解压后")
+        except RuntimeError:
+            shutil.rmtree(d / iid, ignore_errors=True)
+            raise
+        return result
     finally:
         zpath.unlink(missing_ok=True)
 

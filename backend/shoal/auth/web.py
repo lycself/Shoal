@@ -12,12 +12,13 @@ from http.cookies import SimpleCookie
 
 from fastapi import APIRouter, Body, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
+from starlette.concurrency import run_in_threadpool
 from starlette.datastructures import Headers
 
 from ..context import current_user_or_none, reset_user, server_mode, set_user
 from ..version import __version__
 from . import accounts
-from .ratelimit import RateLimited, hit
+from .ratelimit import RateLimited, hit  # noqa: F401 - RateLimited is re-exported for the server
 
 COOKIE = "shoal_session"
 
@@ -86,6 +87,30 @@ async def _deny(scope, receive, send, status: int, detail: str, code: str = "") 
     await JSONResponse(body, status_code=status)(scope, receive, send)
 
 
+def _no_framing(send):
+    """No page of ours may be shown inside another site's frame (the OAuth consent page could be clickjacked)."""
+    async def wrapped(message):
+        if message["type"] == "http.response.start":
+            headers = list(message.get("headers") or [])
+            headers.append((b"x-frame-options", b"DENY"))
+            headers.append((b"content-security-policy", b"frame-ancestors 'none'"))
+            headers.append((b"x-content-type-options", b"nosniff"))
+            message = {**message, "headers": headers}
+        await send(message)
+    return wrapped
+
+
+LOOPBACK_HOSTS = {"localhost", "127.0.0.1", "[::1]", "::1", "testserver"}
+
+
+def _hostname(scope) -> str:
+    """Host header without the port ('[::1]:8765' → '[::1]')."""
+    h = Headers(scope=scope).get("host") or ""
+    if h.startswith("["):
+        return h.split("]")[0] + "]"
+    return h.rsplit(":", 1)[0]
+
+
 class AuthMiddleware:
     """Pure ASGI, so the ContextVar it sets is seen by the endpoint (and the threads it hands work to)."""
 
@@ -93,7 +118,16 @@ class AuthMiddleware:
         self.app = app
 
     async def __call__(self, scope, receive, send):
-        if scope["type"] not in ("http", "websocket") or not server_mode():
+        if scope["type"] == "http":
+            send = _no_framing(send)
+        if scope["type"] not in ("http", "websocket"):
+            return await self.app(scope, receive, send)
+        if not server_mode():
+            # desktop mode has no login at all: only this computer may talk to it (a mistyped SHOAL_MODE behind
+            # a reverse proxy must not put every project on the network)
+            host = _hostname(scope)
+            if host and host not in LOOPBACK_HOSTS:
+                return await _deny(scope, receive, send, 403, "桌面模式只接受本机访问；多人使用请以服务器模式（SHOAL_MODE=server）运行。")
             return await self.app(scope, receive, send)
         path = scope.get("path", "")
         state = scope.setdefault("state", {})
@@ -105,13 +139,18 @@ class AuthMiddleware:
 
             if not path.startswith("/api/v1/"):
                 return await _deny(scope, receive, send, 401, "访问令牌只能用于 /api/v1 接口。")
-            user, err = oauth.resolve_bearer(auth[7:].strip(), path)
+            user, err = await run_in_threadpool(oauth.resolve_bearer, auth[7:].strip(), path)
             if user is None:
                 return await oauth.challenge(scope, receive, send, err)
+            try:
+                hit("token", user.grant_id or "", 120)  # per authorization: a runaway script or AI
+            except RateLimited as e:
+                return await JSONResponse({"detail": str(e)}, status_code=429,
+                                          headers={"Retry-After": str(e.retry_after)})(scope, receive, send)
         else:
             token = _cookie_token(scope)
             if token:
-                found = accounts.session_user(token)
+                found = await run_in_threadpool(accounts.session_user, token)
                 if found:
                     u, sid = found
                     unsafe = scope["type"] == "websocket" or scope.get("method") not in ("GET", "HEAD", "OPTIONS")
@@ -214,6 +253,7 @@ def register(request: Request, response: Response, data: dict = Body(...)) -> di
 def login(request: Request, response: Response, data: dict = Body(...)) -> dict:
     _server_only()
     hit("login", client_ip(request), 20)
+    hit("login-account", str(data.get("identifier", "")).strip().lower()[:200], 10, 300)  # guessing one account
     u, token = accounts.login(data.get("identifier", ""), data.get("password", ""), client_ip(request), _ua(request))
     _set_session(response, request, token)
     return {"user": accounts.public(u)}

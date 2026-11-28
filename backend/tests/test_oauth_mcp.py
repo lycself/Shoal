@@ -146,6 +146,12 @@ class Flow(Server):
         new = api.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]}).json()
         self.assertIn("access_token", new)
         self.assertEqual(api.get("/api/v1/projects", headers={"Authorization": f"Bearer {new['access_token']}"}).status_code, 200)
+        # reused within 60 s (two CLI processes refreshing at once): refused, but the grant survives
+        bad = api.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]})
+        self.assertEqual(bad.status_code, 400)
+        self.assertEqual(api.get("/api/v1/projects", headers={"Authorization": f"Bearer {new['access_token']}"}).status_code, 200)
+        # reused later: treated as stolen, the whole grant is revoked
+        db.run("UPDATE oauth_tokens SET used_at = ? WHERE used_at IS NOT NULL", (db.after(minutes=-5),))
         bad = api.post("/oauth/token", data={"grant_type": "refresh_token", "refresh_token": tok["refresh_token"]})
         self.assertEqual(bad.status_code, 400)
         self.assertEqual(api.get("/api/v1/projects", headers={"Authorization": f"Bearer {new['access_token']}"}).status_code, 401)

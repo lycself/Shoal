@@ -64,7 +64,7 @@ def client(a) -> Client:
     name, prof = config.profile(a.profile)
     if a.server:
         prof = {**prof, "server": a.server}
-    return Client(prof, save=lambda p: config.store_profile(name, p))
+    return Client(prof, save=lambda p: config.store_profile(name, p), reload=lambda: config.profile(name)[1])
 
 
 def resolve(items: list[dict], ref: str, what: str, keys=("id",), names=("name",)) -> dict:

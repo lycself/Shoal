@@ -116,6 +116,8 @@ async def mcp_post(request: Request) -> Response:
     except (ValueError, UnicodeError):
         return _err(None, -32700, "Parse error", 400)
     if isinstance(payload, list):  # JSON-RPC batch (older clients)
+        if len(payload) > 20:
+            return _err(None, -32600, "一次最多 20 个请求", 400)
         out = []
         for p in payload:
             r = await run_in_threadpool(handle, p) if isinstance(p, dict) else _err(None, -32600, "Invalid Request")

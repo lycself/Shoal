@@ -104,6 +104,8 @@ def register(name: str, redirects: list[str]) -> dict:
         loopback = p.scheme == "http" and p.hostname in ("127.0.0.1", "::1", "localhost")
         if len(uri) > 2048 or p.fragment or p.username or p.password or not p.hostname or not (p.scheme == "https" or loopback):
             raise OAuthError("invalid_redirect_uri", "回调地址必须是 HTTPS 或本机回环地址，且不能带凭据或片段。")
+    if name.lower().startswith("shoal"):
+        name = f"{name}（第三方）"  # only the built-in client may look like Shoal's own command line
     client_id = "mcp_" + secrets.token_urlsafe(18)
     db.run("INSERT INTO oauth_clients(client_id, name, redirect_uris, created_at) VALUES (?, ?, ?, ?)",
            (client_id, name, db.dumps(redirects), db.now()))
@@ -161,7 +163,7 @@ def describe(rid: str) -> dict:
     c = db.row("SELECT * FROM oauth_clients WHERE client_id = ?", (r["client_id"],))
     kind = "mcp" if r["resource"].endswith(MCP_PATH) else "cli"
     return {"client_name": c["name"] if c else r["client_id"], "redirect_host": urlsplit(r["redirect_uri"]).hostname,
-            "scopes": r["scopes"].split(), "kind": kind}
+            "scopes": r["scopes"].split(), "kind": kind, "builtin": r["client_id"] == CLI_CLIENT_ID}
 
 
 def consent(rid: str, user: User, approve: bool, scopes: list[str] | None = None, label: str = "") -> str:
@@ -239,6 +241,11 @@ def exchange(form: dict, base: str) -> dict:
             if not re.fullmatch(r"[A-Za-z0-9._~-]{43,128}", verifier) or not secrets.compare_digest(challenge, extra.get("challenge", "")) \
                     or form.get("redirect_uri", extra.get("redirect_uri")) != extra.get("redirect_uri"):
                 raise OAuthError("invalid_grant", "PKCE 或回调地址不匹配。")
+        used = db.parse_time(t["used_at"]) if t["used_at"] else None
+        if used and kind == "refresh" and (dt.datetime.now(dt.timezone.utc) - used).total_seconds() < 60:
+            # two CLI processes refreshing at the same moment: refuse the second one without revoking the grant
+            # (it picks up the tokens the first one saved)
+            raise OAuthError("invalid_grant", "刷新令牌刚被另一个进程使用过，请重试。")
         if t["used_at"]:
             # a used code or refresh token came back: someone else has it — revoke the whole grant
             c.execute("UPDATE oauth_grants SET revoked_at = ? WHERE id = ?", (db.now(), grant["id"]))

@@ -147,7 +147,12 @@ def _send_code(email: str, purpose: str) -> None:
     mail.require_delivery()
     with db.tx() as c:
         code = _store_code(c, email, purpose)
-        mail.send_code(email, code, purpose)  # a failed send rolls the code back, so the user can retry
+    # the mail goes out after the commit: an SMTP server that takes 30 s must not hold the database write lock
+    try:
+        mail.send_code(email, code, purpose)
+    except Exception:
+        db.run("DELETE FROM verifications WHERE lower(email) = ? AND purpose = ? AND code_hash = ?", (email, purpose, _sha(code)))
+        raise RuntimeError("验证码邮件发送失败，请稍后重试；如果一直失败，请联系管理员检查邮件设置。") from None
 
 
 # ------------------------------------------------------------------ registration
@@ -257,7 +262,10 @@ def request_reset_code(email: str) -> dict:
     u = db.row("SELECT * FROM users WHERE lower(email) = ?", (email,))
     # administrators have no self-service reset; unknown addresses get the same answer
     if u and u["status"] == "active" and u["role"] != "admin":
-        _send_code(email, "reset")
+        try:
+            _send_code(email, "reset")
+        except ValueError:
+            pass  # the resend cooldown: answering differently would tell that the address is registered
     return {"message": RESET_SENT}
 
 
@@ -269,7 +277,10 @@ def reset_password(email: str, code: str, password: str, ip: str = "", ua: str =
     validate_password(password, u["username"])
     _consume_code(email, "reset", code)
     db.run("UPDATE users SET password_hash = ?, must_change_password = 0 WHERE id = ?", (hash_password(password), u["id"]))
+    # recovering a password is what someone does after losing control of the account: end every session and
+    # every CLI / MCP authorization, not only the browser logins
     delete_user_sessions(u["id"])
+    revoke_user_grants(u["id"])
     audit_login("reset", email, u["id"], ip, ua)
     mail.notice_password_changed(u["email"], u["username"])
     return {"message": "密码已重置，请用新密码登录。"}
@@ -353,9 +364,9 @@ def admin_reset_password(user_id: str, admin_id: str | None) -> dict:
         raise KeyError("用户不存在")
     mail.require_delivery()
     temp = generate_password()
-    with db.tx() as c:
-        c.execute("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?", (hash_password(temp), user_id))
-        mail.send_temporary_password(u["email"], u["username"], temp)
+    # send first (outside any transaction): if the mail fails, nothing has changed and the old password still works
+    mail.send_temporary_password(u["email"], u["username"], temp)
+    db.run("UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?", (hash_password(temp), user_id))
     delete_user_sessions(user_id)
     revoke_user_grants(user_id)
     admin_action(admin_id, "reset_password", user_id)
@@ -375,13 +386,21 @@ def set_password_cli(user_id: str, password: str) -> None:
 
 
 def admin_set_email(user_id: str, email: str, admin_id: str | None) -> dict:
+    """For a student whose school address no longer works. Both addresses are told, so a change the user did not
+    ask for (followed by a password reset) cannot go unnoticed; administrators' addresses only via the CLI."""
     email = normalize_email(email)
+    u = get_user(user_id)
+    if not u:
+        raise KeyError("用户不存在")
+    if admin_id and u["role"] == "admin":
+        raise ValueError("管理员账号的邮箱只能在服务器上用命令行修改。")
     with db.tx() as c:
         if c.execute("SELECT 1 FROM users WHERE lower(email) = ? AND id != ?", (email, user_id)).fetchone():
             raise ValueError("该邮箱已被使用。")
         if not c.execute("UPDATE users SET email = ? WHERE id = ?", (email, user_id)).rowcount:
             raise KeyError("用户不存在")
-    admin_action(admin_id, "set_email", user_id, {"email": email})
+    admin_action(admin_id, "set_email", user_id, {"old": u["email"], "email": email})
+    mail.notice_email_changed_by_admin(u["email"], email, u["username"])
     return public(get_user(user_id))
 
 

@@ -32,7 +32,9 @@ from .scheduler import heavy
 from . import storage
 from .threed import resources, shelf
 
-app = FastAPI(title="Shoal", version=__version__)
+# the interactive API docs would show every endpoint to anyone on the network: desktop only
+app = FastAPI(title="Shoal", version=__version__,
+              **({"docs_url": None, "redoc_url": None, "openapi_url": None} if server_mode() else {}))
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
@@ -51,6 +53,11 @@ app.include_router(mcp_router)
 
 @app.on_event("startup")
 async def _startup() -> None:
+    import os
+
+    if not server_mode() and os.environ.get("SHOAL_PUBLIC_URL"):
+        # a public address but no login: almost certainly SHOAL_MODE=server is missing or mistyped
+        raise RuntimeError("设置了 SHOAL_PUBLIC_URL 却在桌面模式（无需登录）下启动：请检查 SHOAL_MODE=server 是否写对。")
     events.bind_loop(asyncio.get_running_loop())
     if server_mode():
         from .oauth import ensure_cli_client
@@ -266,6 +273,10 @@ def get_settings() -> dict:
 def put_settings(data: dict = Body(...)) -> dict:
     a = data.get("assistant")
     if isinstance(a, dict):
+        if a.get("base_url"):
+            from .assistant.agent import check_base_url
+
+            check_base_url(str(a["base_url"]))
         if not a.get("api_key"):
             a.pop("api_key", None)
         a.pop("has_key", None)
@@ -333,9 +344,19 @@ def patch_project(pid: str, data: dict = Body(...)) -> dict:
 async def upload_import(request: Request, name: str = "") -> dict:
     """Upload a zipped GOTM set-up (request body = the zip) into the user's imports/ folder."""
     from . import imports
+    from .auth.ratelimit import hit
+    from .context import current_user
 
-    storage.check_room(0, "上传")
-    return await imports.receive_zip(request, name)
+    uid = current_user().id
+    hit("upload", uid, 10)
+    try:
+        size = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        size = 0
+    storage.check_room(min(size, imports.MAX_UPLOAD), "上传")
+    result = await imports.receive_zip(request, name)
+    storage.after_run(uid)
+    return result
 
 
 @app.delete("/api/projects/{pid}")
@@ -769,10 +790,18 @@ async def ws_events(ws: WebSocket) -> None:
     await ws.accept()
     me = current_user_or_none()
     q = events.subscribe(me.id if me else None)
+    token = ws.scope.get("state", {}).get("shoal_session_token")
     try:
         await ws.send_text(json.dumps({"event": "hello", "payload": {"jobs": get_runner().list()}}))
         while True:
-            msg = await q.get()
+            try:
+                msg = await asyncio.wait_for(q.get(), timeout=60)
+            except asyncio.TimeoutError:
+                # signed out, password changed or account disabled since the connection opened: stop streaming
+                if server_mode() and (not token or await asyncio.to_thread(accounts.session_user, token) is None):
+                    await ws.close(code=4401)
+                    return
+                continue
             batch = [msg]
             while not q.empty() and len(batch) < 50:
                 batch.append(q.get_nowait())

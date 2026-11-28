@@ -41,6 +41,7 @@ export default function ConsentPage({ requestId }: { requestId: string }) {
             <div><b style={{ color: "var(--fg-strong)", fontSize: 15 }}>{info.client_name}</b></div>
             <div className="soft small">{info.kind === "mcp" ? "AI 工具（通过 MCP 连接）" : "shoal 命令行"} · 授权后会跳回 {info.redirect_host}</div>
           </div>
+          {!info.builtin && <Notice kind="warn" icon="warning">这个客户端的名称是它自己注册时填写的，Shoal 无法核实。只有在你刚刚在自己的 AI 工具里发起连接时才批准。</Notice>}
           <div className="col" style={{ gap: 10 }}>
             <div className="small muted">它申请以下权限（可以去掉不想给的）：</div>
             {info.scopes.map((raw: string) => {
