@@ -22,7 +22,7 @@ from .ratelimit import RateLimited, hit
 COOKIE = "shoal_session"
 
 # reachable without signing in (server mode)
-PUBLIC_EXACT = {"/api/health", "/api/me", "/api/app", "/install.sh", "/install.ps1", "/favicon.ico"}
+PUBLIC_EXACT = {"/api/health", "/api/me", "/api/app", "/install.sh", "/install.ps1", "/favicon.ico", "/api/v1/info"}
 PUBLIC_PREFIX = ("/api/auth/", "/.well-known/", "/oauth/", "/downloads/", "/api/v1/dl/")
 # allowed while the account must change its temporary password
 CHANGE_PASSWORD_ALLOWED = {"/api/me", "/api/auth/password", "/api/auth/logout", "/api/auth/logout-all"}
@@ -122,7 +122,7 @@ class AuthMiddleware:
                     user = accounts.context_user(u)
                     state["shoal_session_id"] = sid
                     state["shoal_session_token"] = token
-            if path.startswith("/api/v1/") and not path.startswith("/api/v1/dl/"):
+            if path.startswith("/api/v1/") and not path.startswith("/api/v1/dl/") and path != "/api/v1/info":
                 from .. import oauth
 
                 return await oauth.challenge(scope, receive, send, "需要访问令牌")

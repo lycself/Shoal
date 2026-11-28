@@ -24,6 +24,9 @@ from .auth import accounts
 from .auth.ratelimit import RateLimited
 from .auth.web import AuthMiddleware, rate_limited_response, router as auth_router
 from .admin.router import router as admin_router
+from .api_v1 import install_router, router as api_v1_router
+from .mcp import router as mcp_router
+from .oauth import grant_run_guard, router as oauth_router
 from .runner import get_runner, run_guards
 from .scheduler import heavy
 from . import storage
@@ -40,11 +43,19 @@ app.add_middleware(
 app.add_middleware(AuthMiddleware)
 app.include_router(auth_router)
 app.include_router(admin_router)
+app.include_router(oauth_router)
+app.include_router(api_v1_router)
+app.include_router(install_router)
+app.include_router(mcp_router)
 
 
 @app.on_event("startup")
 async def _startup() -> None:
     events.bind_loop(asyncio.get_running_loop())
+    if server_mode():
+        from .oauth import ensure_cli_client
+
+        ensure_cli_client()
     get_runner().recover()
     _recover_interrupted()
     _seed_demo()
@@ -108,6 +119,7 @@ def _seed_user_demo(user: dict) -> None:
 
 accounts.on_user_created.append(_seed_user_demo)
 run_guards.append(storage.run_guard)
+run_guards.append(grant_run_guard)
 accounts.on_user_disabled.append(lambda uid: get_runner().cancel_user(uid))
 
 
@@ -780,6 +792,19 @@ async def ws_events(ws: WebSocket) -> None:
     finally:
         events.unsubscribe(q)
 
+
+# CLI packages (Caddy serves them on the real server; this covers development and plain uvicorn)
+def _mount_downloads() -> None:
+    from fastapi.staticfiles import StaticFiles
+
+    from .api_v1 import downloads_dir
+
+    d = downloads_dir()
+    if d.is_dir():
+        app.mount("/downloads", StaticFiles(directory=d), name="downloads")
+
+
+_mount_downloads()
 
 # Serve a production build of the frontend if present (pnpm build)
 _dist = REPO / "frontend" / "dist"
