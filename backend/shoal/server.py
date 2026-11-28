@@ -23,8 +23,9 @@ from .ecosystem.hosts import HOSTS, host_summary
 from .auth import accounts
 from .auth.ratelimit import RateLimited
 from .auth.web import AuthMiddleware, rate_limited_response, router as auth_router
-from .runner import get_runner
+from .runner import get_runner, run_guards
 from .scheduler import heavy
+from . import storage
 from .threed import resources, shelf
 
 app = FastAPI(title="Shoal", version=__version__)
@@ -45,6 +46,8 @@ async def _startup() -> None:
     get_runner().recover()
     _recover_interrupted()
     _seed_demo()
+    if server_mode():
+        storage.start_maintenance_thread()
 
 
 def _recover_interrupted() -> None:
@@ -102,6 +105,7 @@ def _seed_user_demo(user: dict) -> None:
 
 
 accounts.on_user_created.append(_seed_user_demo)
+run_guards.append(storage.run_guard)
 accounts.on_user_disabled.append(lambda uid: get_runner().cancel_user(uid))
 
 
@@ -316,18 +320,44 @@ async def upload_import(request: Request, name: str = "") -> dict:
     """Upload a zipped GOTM set-up (request body = the zip) into the user's imports/ folder."""
     from . import imports
 
+    storage.check_room(0, "上传")
     return await imports.receive_zip(request, name)
 
 
 @app.delete("/api/projects/{pid}")
 def delete_project(pid: str) -> dict:
     projects.delete_project(pid)
+    _rescan()
     return {"ok": True}
+
+
+def _rescan() -> None:
+    from .context import current_user
+
+    storage.after_run(current_user().id)
 
 
 @app.post("/api/projects/{pid}/site/build")
 def build_site(pid: str) -> dict:
+    storage.check_room(0, "构建站点")
     return get_runner().build_site(pid)
+
+
+@app.get("/api/trash")
+def trash_list() -> list:
+    return storage.list_trash()
+
+
+@app.post("/api/trash/empty")
+def trash_empty() -> dict:
+    return storage.empty_trash()
+
+
+@app.post("/api/trash/restore")
+def trash_restore(data: dict = Body(...)) -> dict:
+    r = storage.restore_trash(str(data.get("name", "")))
+    _rescan()
+    return r
 
 
 @app.get("/api/projects/{pid}/site/forcing")
@@ -449,6 +479,7 @@ def patch_run(pid: str, rid: str, data: dict = Body(...)) -> dict:
 @app.delete("/api/projects/{pid}/runs/{rid}")
 def delete_run(pid: str, rid: str) -> dict:
     projects.delete_run(pid, rid)
+    _rescan()
     return {"ok": True}
 
 
@@ -646,6 +677,10 @@ def shelf_delete(pid: str, sid: str) -> dict:
 
 @app.post("/api/projects/{pid}/shelf/{sid}/start")
 def shelf_start(pid: str, sid: str, data: dict = Body(default={})) -> dict:
+    if server_mode():
+        st = shelf.get_study(pid, sid)
+        est = shelf.estimate_study(pid, st)
+        storage.check_room(int(float(est.get("disk_gb", 0)) * storage.GB), "这个陆架研究")
     return shelf.ShelfJob(get_runner(), pid, sid, data.get("only")).start()
 
 

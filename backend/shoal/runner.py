@@ -31,8 +31,9 @@ from .runs import prepare_run
 from .scheduler import get_scheduler
 from .sites import builder as sites
 
-# checks run before runs are queued, e.g. the storage quota or a CLI token's hourly limit: fn(n_runs, sim)
-run_guards: list[Callable[[int, dict, str], None]] = []
+# checks run before runs are queued, e.g. the storage quota or a CLI token's hourly limit:
+# fn(n_runs, simulation settings, project id, config ids)
+run_guards: list[Callable[[int, dict, str, list], None]] = []
 
 
 def _now() -> str:
@@ -254,7 +255,7 @@ class Runner:
         if sim_override:
             sim.update(sim_override)
         for guard in run_guards:
-            guard(len(items), sim, pid)
+            guard(len(items), sim, pid, [it["config_id"] for it in items])
         out = []
         batch = uuid.uuid4().hex[:6]
         for it in items:

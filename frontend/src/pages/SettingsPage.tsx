@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from "react";
 import { api } from "../api";
-import { Btn, Check, Icon, Loading, Notice, Seg, useAsync } from "../components/ui";
+import { Btn, Check, Empty, Icon, IconBtn, Loading, Notice, Seg, useAsync } from "../components/ui";
+import { ask } from "../dialog";
 import { useApp } from "../store";
 import { UpdateSection } from "../components/AppUpdate";
 
@@ -54,7 +55,9 @@ export default function SettingsPage() {
             <span /><span className="hint">由服务器管理员分配。一个运行占一个槽位（一个处理器线程）。</span>
           </div>
         </div>
-      ) : (
+      ) : null}
+      {server && <TrashSection onChange={usage.reload} />}
+      {server ? null : (
       <div className="section">
         <div className="section-header"><Icon name="server-process" /><h3>计算</h3></div>
         <div className="form">
@@ -106,6 +109,42 @@ export default function SettingsPage() {
         <Btn onClick={() => s.data && setForm(structuredClone(s.data))}>放弃修改</Btn>
         <Btn variant="primary" icon="save" onClick={save}>保存</Btn>
       </div>
+    </div>
+  );
+}
+
+/** Server mode: the user's own trash — restore a project or run, or empty it to free quota. */
+function TrashSection({ onChange }: { onChange: () => void }) {
+  const { toast, refreshProjects } = useApp();
+  const trash = useAsync(() => api.get<any[]>("/trash"), []);
+  const items = trash.data ?? [];
+  const total = items.reduce((a, t) => a + (t.size_gb || 0), 0);
+  return (
+    <div className="section">
+      <div className="section-header"><Icon name="trash" /><h3>回收站</h3><span className="grow" />
+        {items.length > 0 && <Btn size="sm" icon="trash" onClick={async () => {
+          if (!(await ask(`永久删除回收站里的 ${items.length} 项（共 ${total.toFixed(2)} GB）？删除后无法恢复。`, { danger: true, ok: "永久删除" }))) return;
+          await api.post("/trash/empty"); toast("回收站已清空", "ok"); trash.reload(); onChange();
+        }}>清空回收站</Btn>}
+      </div>
+      <div className="section-desc">删除的项目会先放在这里，占用你的磁盘配额；超过管理员设定的天数后自动永久删除。</div>
+      {trash.loading && !trash.data ? <Loading /> : items.length ? (
+        <table className="table">
+          <thead><tr><th>名称</th><th style={{ width: 70 }}>类型</th><th style={{ width: 90 }}>大小</th><th style={{ width: 140 }}>删除时间</th><th style={{ width: 40 }} /></tr></thead>
+          <tbody>{items.map((t) => (
+            <tr key={t.name}>
+              <td style={{ color: "var(--fg-strong)" }}>{t.label}</td>
+              <td className="small">{t.kind === "run" ? "运行" : "项目"}</td>
+              <td className="small num">{t.size_gb.toFixed(2)} GB</td>
+              <td className="soft small num">{t.deleted.replace("T", " ")}</td>
+              <td><IconBtn icon="discard" size="sm" title="恢复" onClick={async () => {
+                try { await api.post("/trash/restore", { name: t.name }); toast("已恢复", "ok"); trash.reload(); refreshProjects(); onChange(); }
+                catch (e: any) { toast(e.message, "bad"); }
+              }} /></td>
+            </tr>
+          ))}</tbody>
+        </table>
+      ) : <Empty icon="trash" title="回收站是空的" />}
     </div>
   );
 }

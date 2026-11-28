@@ -40,6 +40,17 @@ export default function App() {
   const [dialog, setDialog] = useState<"about" | "keys" | "account" | null>(null);
   const me = s.me;
   const server = me?.mode === "server";
+  // server mode: this user's disk usage in the status bar (quota warnings at 90 % and 100 %)
+  const [disk, setDisk] = useState<any>(null);
+  useEffect(() => {
+    if (!server) return;
+    let alive = true;
+    const load = () => api.get("/me/usage").then((u) => alive && setDisk(u.storage)).catch(() => {});
+    load();
+    const t = setInterval(load, 60000);
+    const offRun = on("job", (j) => { if (["done", "failed"].includes(j.status)) setTimeout(load, 5000); });
+    return () => { alive = false; clearInterval(t); offRun(); };
+  }, [server]);
   // sidebar width while its edge is being dragged (null = not dragging, use the stored width)
   const [liveSide, setLiveSide] = useState<number | null>(null);
   const sideW = liveSide ?? (collapsed ? SIDE_COLLAPSED : s.sideWidth);
@@ -238,6 +249,12 @@ export default function App() {
         {project && <button className="status-item" onClick={() => setPage("site")}><Icon name="location" />{project.site_info?.name ?? project.site?.name}</button>}
         {project && project.site_status !== "ready" && <button className="status-item" onClick={() => setPage("site")}><Icon name="warning" />站点{project.site_status === "building" ? "构建中" : "未就绪"}</button>}
         <span className="grow" />
+        {server && disk && (
+          <button className={`status-item ${disk.level !== "ok" ? "warn" : ""}`} onClick={() => setPage("settings")}
+            data-tip={disk.level === "full" ? "磁盘配额已用完：删除旧运行或清空回收站后才能提交新的计算" : disk.level === "warn" ? "磁盘配额快用完了" : "你的磁盘用量 / 配额（含回收站）"}>
+            <Icon name={disk.level === "ok" ? "database" : "warning"} />磁盘 {disk.used_gb.toFixed(1)} / {disk.quota_gb} GB
+          </button>
+        )}
         <button className="status-item" onClick={() => setPanelOpen(!panelOpen)}>
           {active.length ? <><Icon name="sync" spin />{active.length} 个任务 · {Math.round(meanProgress * 100)}%<Progress value={meanProgress} style={{ width: 70, background: "rgba(255,255,255,.3)" }} /></> : <><Icon name="check-all" />任务队列空闲</>}
         </button>
