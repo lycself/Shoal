@@ -699,8 +699,14 @@ def shelf_plan(pid: str, data: dict = Body(...)) -> dict:
     grid = shelf.plan_grid(data.get("box", shelf.AMM7_SHELF), float(data.get("res", 1.0)),
                            float(data.get("min_depth", 10)), float(data.get("max_depth", 200)))
     study = {"points": grid["points"], "config_ids": data.get("config_ids", []), "years": int(data.get("years", 3)),
-             "nlev": int(data.get("nlev", 30)), "dt": float(data.get("dt", 1800))}
-    return {"grid": grid, "estimate": shelf.estimate_study(pid, study)}
+             "nlev": int(data.get("nlev", 30)), "dt": float(data.get("dt", 1800)),
+             "tide_scale": float(data.get("tide_scale", 1.0))}
+    # measured now: one real column-year per configuration on this machine (threed/speed.py)
+    try:
+        est = shelf.estimate_study(pid, study, measure=True)
+    except RuntimeError as e:
+        raise HTTPException(400, str(e)) from e
+    return {"grid": grid, "estimate": est}
 
 
 @app.get("/api/projects/{pid}/shelf")

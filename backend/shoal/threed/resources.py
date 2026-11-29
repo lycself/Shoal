@@ -9,11 +9,6 @@ import psutil
 
 from ..config import kernel_info, workspace
 
-# Seconds of wall time per simulated year for one water column at 30 levels, dt=1800 s
-# (measured on Apple M2; scaled linearly with levels and 1/dt). Used when no 1D run of
-# the same configuration exists to calibrate from.
-BASE_SEC_PER_YEAR = {"ersem": 2.4, "ecosmo": 0.5, "ergom": 0.35}
-HTL_FACTOR = {"none": 1.0, "e2e": 1.15, "mizer": 1.6}
 MB_PER_COLUMN_YEAR = 0.9  # monthly-mean output of ~150 variables on 30 levels
 
 
@@ -44,26 +39,34 @@ def system_info() -> dict:
     }
 
 
-def estimate(n_columns: int, years: int, nlev: int, dt: float, host: str, htl: str,
-             calibrated_sec_per_year: float | None = None, n_configs: int = 1) -> dict:
+def estimate(n_columns: int, years: int, nlev: int, dt: float, sec_per_column_year: float | None,
+             n_configs: int = 1) -> dict:
+    """Cost of a study from a MEASURED speed (seconds per column-year of one run alone, see speed.py).
+
+    None means not measured yet: the time fields are None and the page asks to run the estimate.
+    """
+    from . import speed
+
     sysinfo = system_info()
     workers = max(1, min(sysinfo["max_parallel_runs"], sysinfo["cpu_physical"]))
-    if calibrated_sec_per_year:
-        per_year = calibrated_sec_per_year
-        basis = "按本项目一维运行实测速度换算"
+    bench = speed.benchmark()
+    factor = speed.slowdown(workers, bench)
+    if factor is None:
+        parallel_note = f"未计入 {workers} 个同时运行时的互相拖慢：这台机器还没有做过吞吐量测试（scripts/bench_parallel.py，服务器上由管理员运行）。"
     else:
-        per_year = BASE_SEC_PER_YEAR.get(host, 2.0) * HTL_FACTOR.get(htl, 1.0) * (nlev / 30.0) * (1800.0 / dt)
-        basis = "按内置基准（Apple M2）估算"
-    total_cpu = per_year * years * n_columns * n_configs
-    wall = total_cpu / workers
+        parallel_note = (f"同时运行 {workers} 个时每个慢 {factor:.2f} 倍"
+                         f"（按 {str(bench.get('date', ''))[:10]} 在本机做的吞吐量测试）。")
+    per_year = None if sec_per_column_year is None else sec_per_column_year * (factor or 1.0)
+    total_cpu = None if per_year is None else per_year * years * n_columns * n_configs
+    wall = None if total_cpu is None else total_cpu / workers
     disk_gb = MB_PER_COLUMN_YEAR * (nlev / 30.0) * years * n_columns * n_configs / 1024
     mem_gb = 0.12 * workers + 0.5
     warnings = []
     level = "ok"
-    if wall > 3 * 3600:
-        warnings.append("预计耗时超过 3 小时：建议降低分辨率、减少年数或层数，或在服务器上运行。")
+    if wall is not None and wall > 3 * 3600:
+        warnings.append("预计耗时超过 3 小时：建议降低分辨率、减少年数或层数。")
         level = "heavy"
-    elif wall > 1800:
+    elif wall is not None and wall > 1800:
         warnings.append("预计耗时超过 30 分钟，运行期间可以继续使用其他页面。")
         level = "moderate"
     if disk_gb > sysinfo["disk_free_gb"] * 0.5:
@@ -76,8 +79,11 @@ def estimate(n_columns: int, years: int, nlev: int, dt: float, host: str, htl: s
         warnings.append("网格点超过 2000 个，ERA5 下载可能受到 Open-Meteo 每日请求额度限制。")
     return {
         "system": sysinfo, "workers": workers, "n_columns": n_columns, "years": years, "nlev": nlev, "dt": dt,
-        "sec_per_column_year": round(per_year, 2), "basis": basis,
-        "cpu_hours": round(total_cpu / 3600, 2), "wall_minutes": round(wall / 60, 1),
+        "sec_per_column_year": None if sec_per_column_year is None else round(sec_per_column_year, 2),
+        "parallel_factor": None if factor is None else round(factor, 2), "parallel_note": parallel_note,
+        "measured": sec_per_column_year is not None,
+        "cpu_hours": None if total_cpu is None else round(total_cpu / 3600, 2),
+        "wall_minutes": None if wall is None else round(wall / 60, 1),
         "disk_gb": round(disk_gb, 2), "memory_gb": round(mem_gb, 1),
         "level": level, "warnings": warnings,
         "engine_note": ("当前三维计算采用“水柱集合”：每个网格点运行一个 GOTM–FABM 水柱，"

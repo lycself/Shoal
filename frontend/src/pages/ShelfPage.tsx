@@ -66,21 +66,24 @@ export default function ShelfPage() {
 function EstimatePanel({ est }: { est: any }) {
   const s = est.system;
   const level = est.level === "heavy" ? "danger" : est.level === "moderate" ? "warn" : "info";
+  const measured = est.wall_minutes != null;
   return (
     <div className="col" style={{ gap: 12 }}>
       <div className="stats" style={{ gridTemplateColumns: "repeat(4, 1fr)" }}>
         <Stat k="网格水柱" v={est.n_columns} />
-        <Stat k="预计耗时" v={est.wall_minutes < 60 ? est.wall_minutes : (est.wall_minutes / 60).toFixed(1)} unit={est.wall_minutes < 60 ? "分钟" : "小时"} />
-        <Stat k="CPU 时" v={est.cpu_hours} />
+        <Stat k="预计耗时" v={!measured ? "—" : est.wall_minutes < 60 ? est.wall_minutes : (est.wall_minutes / 60).toFixed(1)} unit={!measured ? "" : est.wall_minutes < 60 ? "分钟" : "小时"} />
+        <Stat k="CPU 时" v={est.cpu_hours ?? "—"} />
         <Stat k="磁盘" v={est.disk_gb} unit="GB" />
       </div>
-      {est.warnings.length ? est.warnings.map((w: string) => <Notice key={w} kind={level === "info" ? "warn" : (level as any)}>{w}</Notice>)
+      {!measured ? <Notice kind="info">还没有实测这台机器的速度：点“评估网格与算力”，每个配置会真跑一个水柱一年来测速。</Notice>
+        : est.warnings.length ? est.warnings.map((w: string) => <Notice key={w} kind={level === "info" ? "warn" : (level as any)}>{w}</Notice>)
         : <Notice kind="info" icon="pass">算力充足，可以直接开始。</Notice>}
       <div className="kv small">
         <span className="k">本机</span><span className="v">{s.platform} · {s.cpu_physical} 物理核 / {s.cpu_logical} 逻辑核 · 可用内存 {s.memory_available_gb}/{s.memory_total_gb} GB · 磁盘剩余 {s.disk_free_gb} GB</span>
         <span className="k">并行进程</span><span className="v">{est.workers}（可在设置中修改）</span>
-        <span className="k">速度基准</span><span className="v">{est.sec_per_column_year} 秒 / 水柱·年 — {est.basis}</span>
-        {est.per_config?.map((c: any) => <Fragment key={c.config}><span className="k">{c.config}</span><span className="v">{c.wall_minutes} 分钟</span></Fragment>)}
+        <span className="k">速度</span><span className="v">{measured ? "本机实测：每个配置刚刚在这台机器上真跑了一个水柱一年（研究的层数和步长、本项目站点的强迫）" : est.basis ?? "尚未实测"}</span>
+        {est.parallel_note && <><span className="k">并行拖慢</span><span className="v">{est.parallel_note}</span></>}
+        {est.per_config?.map((c: any) => <Fragment key={c.config}><span className="k">{c.config}</span><span className="v">{c.sec_per_column_year != null ? `${c.sec_per_column_year} 秒 / 水柱·年 → ${c.wall_minutes} 分钟` : "—"}</span></Fragment>)}
       </div>
       <div className="hint" style={{ lineHeight: 1.6 }}>{est.engine_note}</div>
     </div>
@@ -122,9 +125,9 @@ function PlanModal({ pid, onClose, onCreated }: { pid: string; onClose: () => vo
   const seaIndex = SHELF_SEAS.findIndex(([, b]) => b.every((x, k) => x === f.box[k]));
   return (
     <Modal title="新建陆架研究" icon="globe" onClose={onClose} width={1100} footer={<>
-      <span className="soft small grow">{plan ? "确认网格与资源后开始；计算在后台进行，可随时停止。" : "第一步：评估网格与算力。"}</span>
+      <span className="soft small grow">{busy && !plan ? "正在实测：每个配置在这台机器上真跑一个水柱一年，通常十几秒…" : plan ? "确认网格与资源后开始；计算在后台进行，可随时停止。" : "第一步：评估网格与算力（会实测本机速度）。"}</span>
       <Btn onClick={onClose}>取消</Btn>
-      <Btn icon={busy && !plan ? "loading" : "pulse"} spin={busy && !plan} disabled={busy} onClick={doPlan}>评估网格与算力</Btn>
+      <Btn icon={busy && !plan ? "loading" : "pulse"} spin={busy && !plan} disabled={busy} onClick={doPlan}>{busy && !plan ? "实测中…" : "评估网格与算力"}</Btn>
       <Btn disabled={!plan || busy} onClick={() => create(false)}>仅保存</Btn>
       <Btn variant="primary" icon="play" disabled={!plan || busy || !f.config_ids.length} onClick={() => create(true)}>开始计算</Btn>
     </>}>

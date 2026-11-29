@@ -107,48 +107,40 @@ def landmask(box: list[float], res: float = 0.1) -> dict:
     return {"lat": g["lat"], "lon": g["lon"], "alt": z.round(0).astype(int).tolist()}
 
 
-def _calibration(pid: str, spec: dict) -> float | None:
-    """Seconds per simulated column-year from a finished 1D run with the same host + HTL."""
-    best = None
-    for r in projects.list_runs(pid):
-        if r.get("status") != "done" or not r.get("elapsed") or not r.get("timing"):
-            continue
-        s = r.get("spec", {})
-        if s.get("host") == spec["host"] and s.get("htl", {}).get("kind") == spec["htl"]["kind"]:
-            years = len(r["timing"].get("years", [])) or 1
-            nlev = r["timing"].get("nlev", 30)
-            dt_ = r["timing"].get("dt", 1800)
-            per = r["elapsed"] / years * (30.0 / nlev) * (dt_ / 1800.0)
-            best = per if best is None else min(best, per)
-    return best
+def estimate_study(pid: str, study: dict, measure: bool = False) -> dict:
+    """Cost of a study. measure=True runs one column-year per configuration now (speed.measure);
+    otherwise the last measurement of the same set-up is reused, and without one the times stay empty."""
+    from . import speed
 
-
-def estimate_study(pid: str, study: dict) -> dict:
     n = len(study["points"])
     configs = [projects.get_config(pid, cid) for cid in study["config_ids"]]
+    tide = float(study.get("tide_scale", 1.0))
+    measured = speed.measure(pid, configs, study["nlev"], study["dt"], tide) if measure and configs else {}
     est = None
-    total_wall = 0.0
+    total_wall: float | None = 0.0
     parts = []
     for c in configs:
-        spec = builder.normalize_spec(c["spec"])
-        cal = _calibration(pid, spec)
-        if cal:
-            cal = cal * (study["nlev"] / 30.0) * (1800.0 / study["dt"])
-        e = resources.estimate(n, study["years"], study["nlev"], study["dt"], spec["host"], spec["htl"]["kind"], cal)
-        parts.append({"config": c["name"], "wall_minutes": e["wall_minutes"], "basis": e["basis"]})
-        total_wall += e["wall_minutes"]
+        m = measured.get(c["id"]) or speed.cached(speed.cache_key(pid, c["spec"], study["nlev"], study["dt"], tide))
+        sec = m["sec_per_year"] if m else None
+        e = resources.estimate(n, study["years"], study["nlev"], study["dt"], sec)
+        parts.append({"config": c["name"], "sec_per_column_year": sec, "wall_minutes": e["wall_minutes"]})
+        total_wall = None if total_wall is None or e["wall_minutes"] is None else total_wall + e["wall_minutes"]
         est = e if est is None else est
     if est is None:
-        est = resources.estimate(n, study["years"], study["nlev"], study["dt"], "ersem", "none")
+        est = resources.estimate(n, study["years"], study["nlev"], study["dt"], None)
+        total_wall = None
     est = dict(est)
-    est["wall_minutes"] = round(total_wall, 1)
+    est["wall_minutes"] = None if total_wall is None else round(total_wall, 1)
+    est["measured"] = total_wall is not None
+    est["cpu_hours"] = None if total_wall is None else round(sum(
+        (p["sec_per_column_year"] or 0) * (est["parallel_factor"] or 1.0) * study["years"] * n for p in parts) / 3600, 2)
     est["per_config"] = parts
     est["disk_gb"] = round(est["disk_gb"] * max(1, len(configs)), 2)
-    if total_wall > 180:
+    if total_wall is not None and total_wall > 180:
         est["level"] = "heavy"
         if not any("3 小时" in w for w in est["warnings"]):
             est["warnings"].insert(0, "预计总耗时超过 3 小时：建议降低分辨率、减少年数或配置数量。")
-    elif total_wall > 30 and est["level"] == "ok":
+    elif total_wall is not None and total_wall > 30 and est["level"] == "ok":
         est["level"] = "moderate"
     return est
 
