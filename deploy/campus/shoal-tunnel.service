@@ -1,0 +1,23 @@
+# entry: one SSH connection entry -> jump -> app carrying three forwards (docs/campus-deployment.md):
+#   entry 127.0.0.1:18765 -> app 127.0.0.1:8765   (nginx -> Shoal)
+#   app  127.0.0.1:7890  -> entry 127.0.0.1:8888  (Shoal / apt / pip -> tinyproxy -> internet)
+#   app  127.0.0.1:2465  -> $SMTP_HOST:465          (verification e-mails)
+[Unit]
+Description=Shoal tunnel entry -> jump -> app
+After=network-online.target tinyproxy.service
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=shoal
+EnvironmentFile=/etc/default/shoal-tunnel
+ExecStart=/usr/bin/ssh -N -o BatchMode=yes -o ExitOnForwardFailure=yes \
+  -L 127.0.0.1:18765:127.0.0.1:8765 \
+  -R 127.0.0.1:7890:127.0.0.1:8888 \
+  -R 127.0.0.1:2465:${SMTP_HOST}:465 \
+  app
+Restart=always
+RestartSec=10
+
+[Install]
+WantedBy=multi-user.target

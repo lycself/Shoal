@@ -2,6 +2,8 @@
 
 本文是 [多用户设计](multi-user-design.md) §11 的操作版，目标机器是课题组的 2 × Xeon X5660（12 物理核 / 24 线程，128 GB 内存，500 GB 硬盘）。
 
+> 课题组机房的实际部署（app 不能出网，经 entry 用 https://shoal.example.org 访问）见 [校内部署](campus-deployment.md)：那里用 entry 的 nginx 代替本文的 Caddy，用 SSH 隧道代理代替直接联网。
+
 ## 1. 一次性安装
 
 在服务器上用有 sudo 权限的账号执行：
