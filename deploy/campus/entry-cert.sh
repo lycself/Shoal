@@ -1,13 +1,16 @@
 #!/usr/bin/env bash
-# Let's Encrypt certificate for shoal.example.org via the Aliyun DNS API (DNS-01: the campus firewall blocks
-# inbound traffic, so HTTP-01 cannot work). docs/campus-deployment.md §2.
-# Run ONCE on entry as user shoal; renewal is automatic (acme.sh cron job of user shoal):
-#   sudo -u shoal -H bash entry-cert.sh
+# Let's Encrypt certificate for $SHOAL_DOMAIN (site.env) via the Aliyun DNS API (DNS-01: the campus firewall
+# blocks inbound traffic, so HTTP-01 cannot work). docs/campus-deployment.md.
+# Run ONCE on the entry machine as user shoal; renewal is automatic (acme.sh cron job of user shoal):
+#   sudo -u shoal -H bash /tmp/shoal-campus/entry-cert.sh
 # It asks for a RAM AccessKey that has only AliyunDNSFullAccess; acme.sh keeps it in ~/.acme.sh/account.conf (600).
 set -euo pipefail
 
 [ "$(id -un)" = shoal ] || { echo "请以 shoal 身份运行：sudo -u shoal -H bash $0"; exit 1; }
-DOMAIN=shoal.example.org
+HERE=$(cd "$(dirname "$0")" && pwd)
+[ -s "$HERE/site.env" ] || { echo "缺少 $HERE/site.env：复制 site.env.example 并填好真实值"; exit 1; }
+. "$HERE/site.env"
+DOMAIN=$SHOAL_DOMAIN
 SSL_DIR=/etc/nginx/ssl/$DOMAIN
 ACME_VERSION=${ACME_VERSION:-3.1.7}
 ACME=~/.acme.sh/acme.sh

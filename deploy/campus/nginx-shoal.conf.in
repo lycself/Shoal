@@ -1,5 +1,7 @@
-# /etc/nginx/sites-available/shoal on entry (docs/campus-deployment.md).
-# Chosen by SNI / Host next to othersite (which stays default_server); the backend is the SSH tunnel to app.
+# Template for /etc/nginx/sites-available/__SITE__ on the entry machine (docs/campus-deployment.md);
+# entry-setup.sh replaces the double-underscore placeholders with SHOAL_DOMAIN and NGINX_SITE from site.env.
+# Chosen by SNI / Host next to the machine's other sites (which keep their default_server); the backend is the
+# SSH tunnel to the app machine.
 
 map $http_upgrade $shoal_connection {
   default upgrade;
@@ -13,35 +15,35 @@ upstream shoal_backend {
 
 server {
   listen 80;
-  server_name shoal.example.org www.shoal.example.org;
-  return 301 https://shoal.example.org$request_uri;
+  server_name __DOMAIN__ www.__DOMAIN__;
+  return 301 https://__DOMAIN__$request_uri;
 }
 
 server {
   listen 443 ssl http2;
-  server_name www.shoal.example.org;
-  ssl_certificate     /etc/nginx/ssl/shoal.example.org/fullchain.pem;
-  ssl_certificate_key /etc/nginx/ssl/shoal.example.org/key.pem;
-  return 301 https://shoal.example.org$request_uri;
+  server_name www.__DOMAIN__;
+  ssl_certificate     /etc/nginx/ssl/__DOMAIN__/fullchain.pem;
+  ssl_certificate_key /etc/nginx/ssl/__DOMAIN__/key.pem;
+  return 301 https://__DOMAIN__$request_uri;
 }
 
 server {
   listen 443 ssl http2;
-  server_name shoal.example.org;
-  ssl_certificate     /etc/nginx/ssl/shoal.example.org/fullchain.pem;
-  ssl_certificate_key /etc/nginx/ssl/shoal.example.org/key.pem;
+  server_name __DOMAIN__;
+  ssl_certificate     /etc/nginx/ssl/__DOMAIN__/fullchain.pem;
+  ssl_certificate_key /etc/nginx/ssl/__DOMAIN__/key.pem;
   ssl_protocols TLSv1.2 TLSv1.3;
   ssl_prefer_server_ciphers off;
 
-  access_log /var/log/nginx/shoal.access.log;
-  error_log  /var/log/nginx/shoal.error.log;
+  access_log /var/log/nginx/__SITE__.access.log;
+  error_log  /var/log/nginx/__SITE__.error.log;
 
   client_max_body_size 210m;
   gzip on;
   gzip_types text/plain text/css application/json application/javascript image/svg+xml;
   gzip_min_length 1024;
 
-  # everything (web app, API, WebSocket /api/events, OAuth, MCP, /downloads) goes to uvicorn on app
+  # everything (web app, API, WebSocket /api/events, OAuth, MCP, /downloads) goes to uvicorn on the app machine
   location / {
     proxy_pass http://shoal_backend;
     proxy_http_version 1.1;

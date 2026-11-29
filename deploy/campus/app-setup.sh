@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
-# One-time root set-up of app (10.0.0.3, behind jump, no internet). docs/campus-deployment.md §3.
-# Run AFTER deploy/campus/entry-setup.sh, on app as the existing account app (asks for its sudo password):
+# One-time root set-up of the APP machine (behind the jump host, no internet of its own). docs/campus-deployment.md.
+# Run AFTER entry-setup.sh, on the app machine as its existing sudo user:
 #   sudo bash /tmp/shoal-campus/app-setup.sh
-# Reads tunnel.pub (made on entry) and admin.pub from the directory holding this script.
+# Reads site.env, tunnel.pub (made on the entry machine) and admin.pub from the directory holding this script.
 #
 # What it does:
 #   1. creates the single account `shoal` (key login only; runs the service; a few password-free sudo commands)
 #      with its home /srv/shoal bind-mounted from the big /home disk;
-#   2. authorizes the entry tunnel key (port forwarding only) and the admin key(s);
+#   2. authorizes the entry machine's tunnel key (port forwarding only) and the admin key(s);
 #   3. makes sshd notice dead tunnels quickly, maps the SMTP host to the tunnel;
 #   4. waits for the tunnel's outbound proxy, then installs the toolchain through it;
 #   5. installs shoal.service (not started: the code is deployed afterwards as user shoal).
@@ -15,11 +15,11 @@ set -euo pipefail
 
 [ "$(id -u)" -eq 0 ] || { echo "请用 sudo 运行"; exit 1; }
 HERE=$(cd "$(dirname "$0")" && pwd)
-for f in tunnel.pub admin.pub; do [ -s "$HERE/$f" ] || { echo "缺少 $HERE/$f"; exit 1; }; done
+for f in site.env tunnel.pub admin.pub; do [ -s "$HERE/$f" ] || { echo "缺少 $HERE/$f"; exit 1; }; done
+. "$HERE/site.env"
 TUNNEL_KEY=$(grep -vE '^\s*(#|$)' "$HERE/tunnel.pub" | head -1)
 mapfile -t ADMIN_KEYS < <(grep -vE '^\s*(#|$)' "$HERE/admin.pub")
 set -- "${ADMIN_KEYS[@]}"
-SMTP_HOST=${SMTP_HOST:-smtp.xmu.edu.cn}
 PROXY=http://127.0.0.1:7890
 DATA=/home/shoal-srv          # real location (755 GB disk)
 HOME_DIR=/srv/shoal           # path used everywhere else (unit file, docs, backup.sh)
@@ -51,7 +51,7 @@ chmod 700 "$HOME_DIR/.ssh"; chmod 600 "$HOME_DIR/.ssh/authorized_keys"
 
 echo "== 3. sudo 白名单（只有启停服务）"
 cat > /etc/sudoers.d/shoal <<'EOF'
-# Shoal on app: the service account may only start/stop/restart its own service.
+# Shoal on the app machine: the service account may only start/stop/restart its own service.
 # (status and logs need no sudo: `systemctl status shoal`, `journalctl -u shoal`)
 shoal ALL=(root) NOPASSWD: /usr/bin/systemctl start shoal, /usr/bin/systemctl stop shoal, /usr/bin/systemctl restart shoal
 EOF
@@ -65,15 +65,15 @@ ClientAliveInterval 30
 ClientAliveCountMax 3
 EOF
 sshd -t && systemctl reload ssh
-# Shoal connects to smtp host:2465 -> tunnel -> entry -> real host:465, so the TLS name still matches
+# Shoal connects to smtp host:2465 -> tunnel -> entry machine -> real host:465, so the TLS name still matches
 if ! grep -qE "^127\.0\.0\.1[[:space:]]+$SMTP_HOST\$" /etc/hosts; then
   echo "127.0.0.1 $SMTP_HOST" >> /etc/hosts
 fi
 
-echo "== 5. 等待隧道（entry 上的 shoal-tunnel 服务每 10 秒重连一次）"
+echo "== 5. 等待隧道（入口机上的 shoal-tunnel 服务每 10 秒重连一次）"
 for i in $(seq 1 60); do
   if curl -s -o /dev/null -m 5 -x "$PROXY" https://pypi.org/simple/; then echo "代理可用"; break; fi
-  [ "$i" -eq 60 ] && { echo "10 分钟内没等到代理：检查 entry 上 systemctl status shoal-tunnel，以及 jump 上的公钥"; exit 1; }
+  [ "$i" -eq 60 ] && { echo "10 分钟内没等到代理：检查入口机上 systemctl status shoal-tunnel，以及跳板机上的公钥"; exit 1; }
   sleep 10
 done
 
@@ -85,7 +85,7 @@ curl -fsSL -x "$PROXY" "https://keyserver.ubuntu.com/pks/lookup?op=get&search=0x
   | gpg --dearmor --yes -o /etc/apt/keyrings/deadsnakes.gpg
 echo "deb [signed-by=/etc/apt/keyrings/deadsnakes.gpg] https://ppa.launchpadcontent.net/deadsnakes/ppa/ubuntu jammy main" \
   > /etc/apt/sources.list.d/deadsnakes.list
-# entry cannot reach security.ubuntu.com: for this install use a temporary list with the TUNA mirror for
+# the entry machine cannot reach security.ubuntu.com: for this install use a temporary list with the TUNA mirror for
 # every pocket (the system's own sources.list is left as it is)
 TMP_APT=$(mktemp -d)
 cat > "$TMP_APT/sources.list" <<'EOF'
@@ -102,7 +102,7 @@ APT+=(-o "Dir::Etc::sourcelist=$TMP_APT/sources.list" -o "Dir::Etc::sourceparts=
 
 echo "== 7. systemd 服务（先不启动）"
 cat > /etc/systemd/system/shoal.service <<'EOF'
-# Shoal multi-user server on app (docs/campus-deployment.md). Reached only through the entry tunnel.
+# Shoal multi-user server on the app machine (docs/campus-deployment.md). Reached only through the tunnel.
 [Unit]
 Description=Shoal multi-user server
 After=network-online.target
