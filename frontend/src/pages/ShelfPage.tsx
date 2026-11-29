@@ -118,6 +118,8 @@ function PlanModal({ pid, onClose, onCreated }: { pid: string; onClose: () => vo
   };
   const set = (k: string, v: any) => { setF({ ...f, [k]: v }); setPlan(null); };
   const box = (i: number, v: number) => set("box", f.box.map((x, k) => (k === i ? v : x)));
+  // the picker shows whichever preset the current range matches; editing the range by hand makes it "custom"
+  const seaIndex = SHELF_SEAS.findIndex(([, b]) => b.every((x, k) => x === f.box[k]));
   return (
     <Modal title="新建陆架研究" icon="globe" onClose={onClose} width={1100} footer={<>
       <span className="soft small grow">{plan ? "确认网格与资源后开始；计算在后台进行，可随时停止。" : "第一步：评估网格与算力。"}</span>
@@ -128,13 +130,13 @@ function PlanModal({ pid, onClose, onCreated }: { pid: string; onClose: () => vo
     </>}>
       <div style={{ display: "grid", gridTemplateColumns: "300px minmax(0,1fr)", gap: 22 }}>
         <div className="col" style={{ gap: 12 }}>
-          <div className="field"><label>名称</label><input className="input" value={f.name} onChange={(e) => set("name", e.target.value)} /></div>
-          <div className="field"><label>海区</label>
-            <Select value="" onChange={(v) => { const x = SHELF_SEAS[+v]; if (x) setF({ ...f, name: x[0].replace(/（.*）/, ""), box: x[1] }); setPlan(null); }}>
-              <option value="">选择常用陆架海…</option>
-              {SHELF_SEAS.map(([n], i) => <option key={n} value={i}>{n}</option>)}
+          <div className="field"><label>海区（选一个常用陆架海，自动填好研究名称和下方范围）</label>
+            <Select value={String(seaIndex)} onChange={(v) => { const x = SHELF_SEAS[+v]; if (x) setF({ ...f, name: x[0].replace(/（.*）/, ""), box: x[1] }); setPlan(null); }}>
+              <option value="-1">自定义范围（在下方手动填写）</option>
+              {SHELF_SEAS.map(([n], i) => <option key={n} value={String(i)}>{n}</option>)}
             </Select>
           </div>
+          <div className="field"><label>研究名称（显示在左侧研究列表里，可以随意改）</label><input className="input" value={f.name} onChange={(e) => set("name", e.target.value)} /></div>
           <div className="field"><label>区域（南 / 北 / 西 / 东，度；南纬、西经用负数）</label>
             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: 6 }}>
               {["南界 °N", "北界 °N", "西界 °E", "东界 °E"].map((l, i) => <input key={l} className="input num" type="number" title={l} value={f.box[i]} onChange={(e) => box(i, +e.target.value)} />)}

@@ -54,6 +54,7 @@ sed -i -E 's/^#?Port .*/Port 8888/; s/^#?Listen .*/Listen 127.0.0.1/' "$CONF"
 grep -q '^Listen 127.0.0.1' "$CONF" || echo 'Listen 127.0.0.1' >> "$CONF"
 sed -i -E '/^Allow /d' "$CONF"; echo 'Allow 127.0.0.1' >> "$CONF"
 systemctl enable tinyproxy; systemctl restart tinyproxy
+bash "$HERE/entry-proxy-upstream.sh"   # NOAA ERDDAP and OpenAI only work through clash
 
 echo "== 4. sudo 白名单"
 cat > /etc/sudoers.d/shoal <<'EOF'

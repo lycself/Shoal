@@ -17,7 +17,7 @@
 
 | app 上的端口 | 转到 | 用途 |
 | --- | --- | --- |
-| 127.0.0.1:7890 | entry tinyproxy 127.0.0.1:8888 | app 出网：apt、pip、数据下载、助手 |
+| 127.0.0.1:7890 | entry tinyproxy 127.0.0.1:8888 | app 出网：apt、pip、数据下载、助手。默认从 entry 直连；`*.noaa.gov`（ERDDAP 地形对 entry 的 IP 返回 403）、`*.openai.com`、`*.anthropic.com` 转给 entry 上的 clash（127.0.0.1:10808，见 `entry-proxy-upstream.sh`）。clash 是 relayuser 桌面会话里的 Clash Verge，entry 重启后要有人登录桌面它才会起来 |
 | 127.0.0.1:2465 | smtp.xmu.edu.cn:465 | 注册验证码邮件 |
 
 为什么这样做：
