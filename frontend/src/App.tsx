@@ -15,6 +15,7 @@ import SettingsPage from "./pages/SettingsPage";
 import AdminPage from "./pages/AdminPage";
 import AssistantPanel from "./components/AssistantPanel";
 import AccountDialog from "./components/AccountDialog";
+import { GuideLayer, LESSON_LIST, startLesson } from "./components/Guide";
 
 const PAGES: { id: Page; label: string; icon: string; project?: boolean }[] = [
   { id: "home", label: "项目", icon: "home" },
@@ -25,7 +26,7 @@ const PAGES: { id: Page; label: string; icon: string; project?: boolean }[] = [
   { id: "shelf", label: "三维陆架", icon: "globe", project: true },
 ];
 const BOTTOM: { id: Page; label: string; icon: string }[] = [
-  { id: "primer", label: "入门教程", icon: "mortar-board" },
+  { id: "primer", label: "学习库", icon: "mortar-board" },
   { id: "settings", label: "设置", icon: "settings-gear" },
 ];
 const SHORTCUTS: [string, string][] = [
@@ -176,10 +177,12 @@ export default function App() {
       { label: "主题", submenu: ([["light", "浅色"], ["dark", "深色"], ["auto", "跟随系统"]] as const).map(([v, l]) => ({ label: l, checked: theme === v, onClick: () => setTheme(v) })) },
     ] },
     { label: "帮助", items: () => [
-      { label: "入门教程", icon: "mortar-board", onClick: () => setPage("primer") },
+      ...LESSON_LIST.map((l) => ({ label: l.name, icon: "mortar-board", onClick: () => startLesson(l.id) })),
+      { type: "separator" as const },
+      { label: "学习库", icon: "book", onClick: () => setPage("primer") },
       { label: "软件使用说明", icon: "book", onClick: () => setPage("primer", { chapter: "00-guide" }) },
       { label: "安装与设置", icon: "desktop-download", onClick: () => setPage("primer", { chapter: "00-install" }) },
-      { label: "研究问题", icon: "note", submenu: [
+      { label: "对照实验原理", icon: "note", submenu: [
         { label: "如何设计与解读对照实验", onClick: () => setPage("primer", { chapter: "13-designs" }) },
         { label: "高营养级反馈：单向与双向耦合", onClick: () => setPage("primer", { chapter: "09-paper1" }) },
         { label: "鱼类与底栖的下行控制：多宿主对比", onClick: () => setPage("primer", { chapter: "10-paper2" }) },
@@ -290,6 +293,7 @@ export default function App() {
       <Toasts />
       <ConfirmHost />
       <TooltipLayer />
+      <GuideLayer />
     </div>
   );
 }

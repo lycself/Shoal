@@ -512,11 +512,12 @@ export function Collapse({ open, children }: { open: boolean; children: React.Re
   return <div className={`collapse ${open ? "open" : ""}`} aria-hidden={!open}><div className="collapse-inner">{children}</div></div>;
 }
 
-export function Stat({ k, v, unit, delta }: { k: string; v: React.ReactNode; unit?: string; delta?: number | null }) {
+export function Stat({ k, v, unit, delta, note }: { k: string; v: React.ReactNode; unit?: string; delta?: number | null; note?: React.ReactNode }) {
   return (
     <div className="stat">
       <span className="k">{k}</span>
       <span className="v">{v}{unit && <small>{unit}</small>}</span>
+      {note && <span className="d soft">{note}</span>}
       {delta !== undefined && delta !== null && <span className={`d ${delta > 0 ? "ok-text" : delta < 0 ? "danger-text" : "soft"}`}>{delta > 0 ? "▲" : delta < 0 ? "▼" : "•"} {Math.abs(delta).toFixed(1)}%</span>}
     </div>
   );

@@ -651,6 +651,24 @@ def create_scan(pid: str, data: dict = Body(...)) -> dict:
     return exp
 
 
+@app.post("/api/projects/{pid}/scan2d")
+def create_scan2d(pid: str, data: dict = Body(...)) -> dict:
+    exp = projects.create_scan2d(pid, data)
+    if data.get("start"):
+        get_runner().start_runs(pid, exp["items"], exp["id"])
+    return exp
+
+
+@app.post("/api/projects/{pid}/designs")
+def add_designs(pid: str, data: dict = Body(...)) -> list:
+    """Add experiments from built-in templates to a project; optionally start their runs."""
+    exps = projects.add_designs(pid, data.get("designs") or [], data.get("hosts"))
+    if data.get("start"):
+        for e in exps:
+            get_runner().start_runs(pid, e["items"], e["id"])
+    return exps
+
+
 @app.get("/api/projects/{pid}/shelf/{sid}/regions")
 @heavy
 def shelf_regions(pid: str, sid: str) -> dict:

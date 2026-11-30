@@ -1,8 +1,9 @@
 import { useEffect, useState } from "react";
 import { ask } from "../dialog";
 import { api, on } from "../api";
-import { Btn, Check, Empty, Icon, IconBtn, Loading, Modal, Notice, Progress, Select, Split, StatusBadge, useAsync, HelpLink, PanelToggle } from "../components/ui";
+import { Btn, Check, Empty, Icon, IconBtn, Loading, Modal, Notice, Progress, Seg, Select, Split, StatusBadge, useAsync, HelpLink, PanelToggle } from "../components/ui";
 import { HOST_LABEL, HTL_LABEL, useApp } from "../store";
+import { PhaseMap } from "../components/PhaseMap";
 
 export default function ExperimentsPage() {
   const { project, jobs, toast, setPage, setSelectedRuns, revision } = useApp();
@@ -14,6 +15,7 @@ export default function ExperimentsPage() {
   const [edit, setEdit] = useState<any | null>(null);
   const [file, setFile] = useState<{ rid: string; name: string } | null>(null);
   const [scan, setScan] = useState(false);
+  const [creating, setCreating] = useState(false);
   useEffect(() => {
     const offs = [on("runs", () => runs.reload()), on("run", (e) => { if (e.project === p.id && ["done", "failed", "cancelled", "running"].includes(e.status)) runs.reload(); })];
     return () => offs.forEach((f) => f());
@@ -35,12 +37,13 @@ export default function ExperimentsPage() {
       <Split header={
       <div className="page-header">
         <div>
-          <div className="row"><PanelToggle id="exps" label="实验列表" /><div className="page-title">实验与运行</div><HelpLink chapter="13-designs" title="对照实验怎么设计、怎么读（教程）" /></div>
+          <div className="row"><PanelToggle id="exps" label="实验列表" /><div className="page-title">实验与运行</div><HelpLink chapter="13-designs" title="对照实验怎么设计、怎么读（学习库）" /></div>
+          <div className="page-hint">一组实验 = 一个基准 + 若干个只改了一处的配置。同一片海、同样的天气，差别只能来自那一处改动。</div>
         </div>
         <div className="page-actions">
           {p.site_status !== "ready" && <span className="badge warn"><Icon name="warning" />站点未就绪</span>}
           <Btn icon="settings" onClick={() => setScan(true)}>参数扫描…</Btn>
-          <Btn icon="add" onClick={() => setEdit({ name: "新实验", description: "", items: [] })}>新实验</Btn>
+          <Btn icon="add" data-guide="new-exp" onClick={() => setCreating(true)}>新实验…</Btn>
         </div>
       </div>
       } id="exps" label="实验列表" initial={300} side={
@@ -81,20 +84,26 @@ export default function ExperimentsPage() {
                   const allDone = exp.items.length > 0 && exp.items.every((it: any) => latest(it.config_id)?.status === "done");
                   const anyDone = exp.items.some((it: any) => latest(it.config_id)?.status === "done");
                   return <>
-                    <Btn size="sm" variant={allDone ? "primary" : undefined} icon="graph-line" disabled={!anyDone}
-                      onClick={() => analyze(exp.items.map((it: any) => latest(it.config_id)).filter((r: any) => r?.status === "done").map((r: any) => r.id))}>对比结果</Btn>
+                    <Btn size="sm" variant={allDone ? "primary" : undefined} icon="graph-line" disabled={!anyDone} data-guide={allDone ? "exp-compare-ready" : undefined}
+                      onClick={() => analyze(baselineFirst(exp).map((it: any) => latest(it.config_id)).filter((r: any) => r?.status === "done").map((r: any) => r.id))}>对比结果</Btn>
                     <Btn size="sm" icon="edit" onClick={() => setEdit(exp)}>编辑</Btn>
                     <div className="divider" />
-                    <Btn size="sm" variant={allDone ? undefined : "primary"} icon="run-all" onClick={async () => { if (!allDone || await ask(`这组实验的 ${exp.items.length} 个配置都已经算完。再全部运行一遍会新增一批运行记录（旧的保留），确定吗？`, { ok: "重新运行" })) start(exp); }}>{allDone ? "重新全部运行" : "全部运行"}</Btn>
+                    <Btn size="sm" variant={allDone ? undefined : "primary"} icon="run-all" data-guide={allDone ? undefined : "exp-run"} onClick={async () => {
+                      // configurations shared with other experiments may already have a finished run: start only the rest
+                      const todo = exp.items.filter((it: any) => latest(it.config_id)?.status !== "done").map((it: any) => it.config_id);
+                      if (!allDone) start(exp, todo.length < exp.items.length ? todo : undefined);
+                      else if (await ask(`这组实验的 ${exp.items.length} 个配置都已经算完。再全部运行一遍会新增一批运行记录（旧的保留），确定吗？`, { ok: "重新运行" })) start(exp);
+                    }}>{allDone ? "重新全部运行" : anyDone ? "运行其余配置" : "全部运行"}</Btn>
                   </>;
                 })()}
               </div>
               <div className="split-scroll">
                 <div style={{ padding: "14px 16px 4px" }}>
                   <div className="muted">{exp.description}</div>
+                  {exp.baseline && exp.items.length > 1 && <div className="small" style={{ marginTop: 4 }}>基准：<b>{exp.items.find((i: any) => i.config_id === exp.baseline)?.label ?? "—"}</b><span className="soft">　其余配置都和它比较</span></div>}
                   {exp.paper && <div className="soft small" style={{ fontStyle: "italic", marginTop: 3 }}>{exp.paper}</div>}
                 </div>
-                <table className="table" style={{ marginTop: 8 }}>
+                <table className="table" style={{ marginTop: 8 }} data-guide="exp-table">
                   <thead><tr><th style={{ width: "34%" }}>配置</th><th>宿主 · 高营养级</th><th style={{ width: 280 }}>最近一次运行</th><th style={{ width: 120 }} /></tr></thead>
                   <tbody>
                     {exp.items.map((it: any, i: number) => {
@@ -106,7 +115,7 @@ export default function ExperimentsPage() {
                         <tr key={it.config_id}>
                           <td>
                             <div className="row" style={{ alignItems: "flex-start" }}>
-                              <span className="badge" style={{ minWidth: 22, justifyContent: "center" }}>{i + 1}</span>
+                              <span className={`badge ${it.config_id === exp.baseline ? "solid" : ""}`} style={{ minWidth: 22, justifyContent: "center" }} data-tip={it.config_id === exp.baseline ? "基准：其余配置都和它比较" : undefined}>{it.config_id === exp.baseline ? "基准" : i + 1}</span>
                               <div><div className="strong" style={{ fontWeight: 500 }}>{it.label}</div>{c?.description && <div className="sub">{c.description}</div>}</div>
                             </div>
                           </td>
@@ -130,15 +139,159 @@ export default function ExperimentsPage() {
                     })}
                   </tbody>
                 </table>
+                {exp.scan2d && exp.items.every((it: any) => latest(it.config_id)?.status === "done") && (
+                  <div style={{ padding: "18px 16px" }}><PhaseMap exp={exp} runs={exp.items.map((it: any) => ({ item: it, run: latest(it.config_id) }))} /></div>
+                )}
               </div>
             </>
-          ) : exps.loading ? <Loading /> : <Empty icon="beaker" title="还没有实验" action={<Btn icon="add" onClick={() => setEdit({ name: "新实验", description: "", items: [] })}>新实验</Btn>} />}
+          ) : exps.loading ? <Loading /> : <Empty icon="beaker" title="还没有实验" action={<Btn icon="add" onClick={() => setCreating(true)}>新实验…</Btn>} />}
       </Split>
       {edit && <ExpEditor exp={edit} configs={configs.data ?? []} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); exps.reload(); }} />}
       {file && <FileViewer pid={p.id} rid={file.rid} name={file.name} onClose={() => setFile(null)} />}
+      {creating && <NewExperiment configs={configs.data ?? []} exps={exps.data ?? []} onScan={() => { setCreating(false); setScan(true); }} onPick={() => { setCreating(false); setEdit({ name: "新实验", description: "", items: [] }); }}
+        onClose={() => setCreating(false)} onCreated={(eid) => { setCreating(false); exps.reload(); configs.reload(); runs.reload(); if (eid) setSel(eid); }} />}
       {scan && <ScanModal configs={configs.data ?? []} onClose={() => setScan(false)} onCreated={(e) => { setScan(false); exps.reload(); configs.reload(); setSel(e.id); runs.reload(); }} />}
     </div>
   );
+}
+
+// ------------------------------------------------------------- new experiment
+type Treat = { name: string; desc: string; spec: any };
+const GROUP: Record<string, string> = { macrobenthos: "大型底栖", fish1: "鱼 1（中上层，吃浮游动物）", fish2: "鱼 2（贴底，吃底栖和小鱼）" };
+
+/** Rules the built-in templates follow when fish are added, so a hand-made comparison stays consistent. */
+function withHtl(spec: any, htl: any): any {
+  const s = structuredClone(spec);
+  s.htl = { ...s.htl, ...htl, e2e: { ...s.htl.e2e, ...(htl.e2e ?? {}) }, mizer: { ...s.htl.mizer, ...(htl.mizer ?? {}) } };
+  const fish = s.htl.kind === "e2e" ? s.htl.e2e.fish1 || s.htl.e2e.fish2 || s.htl.e2e.macrobenthos : s.htl.kind === "mizer";
+  // ECOSMO's zooplankton closure is lowered when fish are coupled (as in the templates)
+  if (s.host === "ecosmo") s.ltl.zoo_mortality_factor = fish && s.htl.kind === "e2e" ? 0.8 : 1.0;
+  // two-way MIZER fish replace the mesozooplankton closure terms; leaving them on would count predation twice
+  const twoWay = s.htl.kind === "mizer" && s.htl.mizer.feedback !== false;
+  s.ltl.z4_cannibalism = !twoWay;
+  s.ltl.z4_basal_mortality = !twoWay;
+  return s;
+}
+
+function treatments(kind: string, base: any, hostSel: string[]): Treat[] {
+  if (!base) return [];
+  const sp = base.spec, h = sp.htl;
+  const out: Treat[] = [];
+  if (kind === "biota") {
+    if (h.kind === "none") {
+      out.push({ name: "加入大型底栖", desc: "只加入海底的大型底栖动物", spec: withHtl(sp, { kind: "e2e", e2e: { macrobenthos: true, fish1: false, fish2: false } }) });
+      out.push({ name: "加入鱼", desc: "只加入两类鱼，没有底栖", spec: withHtl(sp, { kind: "e2e", e2e: { macrobenthos: false, fish1: true, fish2: true } }) });
+      out.push({ name: "加入鱼和底栖", desc: "两类鱼和大型底栖都加入", spec: withHtl(sp, { kind: "e2e", e2e: { macrobenthos: true, fish1: true, fish2: true } }) });
+    } else if (h.kind === "e2e") {
+      for (const g of Object.keys(GROUP)) {
+        const on = !!h.e2e[g];
+        out.push({ name: `${on ? "拿掉" : "加入"}${GROUP[g].split("（")[0]}`, desc: `${on ? "拿掉" : "加入"}${GROUP[g]}，其余不变`, spec: withHtl(sp, { e2e: { [g]: !on } }) });
+      }
+    } else if (h.kind === "mizer") {
+      out.push({ name: "拿掉鱼", desc: "去掉粒径谱鱼类群落，只剩低营养级", spec: withHtl(sp, { kind: "none" }) });
+    }
+  } else if (kind === "feedback" && h.kind === "mizer") {
+    const fb = h.mizer.feedback !== false;
+    out.push({ name: fb ? "改成单向耦合" : "改成双向耦合", desc: fb ? "鱼吃饵料长大，但吃掉的饵料不从水里扣除，呼吸排泄也不还回水里" : "鱼吃多少就从水里扣多少，呼吸排泄还回水里；同时去掉浮游动物原来代替鱼的经验死亡项", spec: withHtl(sp, { mizer: { feedback: !fb } }) });
+  } else if (kind === "host") {
+    for (const k of hostSel) out.push({ name: `换成 ${HOST_LABEL[k]}`, desc: `低营养级模型换成 ${HOST_LABEL[k]}，高营养级设置不变`, spec: withHtl({ ...structuredClone(sp), host: k }, {}) });
+  } else if (kind === "htl") {
+    if (h.kind !== "none") out.push({ name: "不要鱼和底栖", desc: "去掉高营养级，只剩低营养级", spec: withHtl(sp, { kind: "none" }) });
+    if (h.kind !== "e2e") out.push({ name: "换成功能群（E2E）", desc: "按“吃什么、住哪里”分组的两类鱼和大型底栖", spec: withHtl(sp, { kind: "e2e", e2e: { macrobenthos: true, fish1: true, fish2: true } }) });
+    if (h.kind !== "mizer") out.push({ name: "换成粒径谱（MIZER，双向）", desc: "所有鱼按体重排成连续的 100 档，双向耦合", spec: withHtl(sp, { kind: "mizer", mizer: { feedback: true } }) });
+  }
+  return out;
+}
+
+function NewExperiment({ configs, exps, onClose, onCreated, onScan, onPick }: { configs: any[]; exps: any[]; onClose: () => void; onCreated: (eid?: string) => void; onScan: () => void; onPick: () => void }) {
+  const { project, toast } = useApp();
+  const [mode, setMode] = useState<"one" | "template">("one");
+  const [bid, setBid] = useState(configs[0]?.id ?? "");
+  const base = configs.find((c) => c.id === bid);
+  const [kind, setKind] = useState("biota");
+  const [hostSel, setHostSel] = useState<string[]>([]);
+  const all = treatments(kind, base, hostSel);
+  const [off, setOff] = useState<string[]>([]);
+  const chosen = all.filter((t) => !off.includes(t.name));
+  const t = useAsync(() => api.get<any>("/templates"), []);
+  const have = new Set(exps.map((e) => e.design).filter(Boolean));
+  const [tpl, setTpl] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const KINDS: [string, string][] = [["biota", "加入或拿掉某类生物"], ["feedback", "鱼对饵料的反馈（单向 / 双向）"], ["host", "换低营养级模型（宿主）"], ["htl", "换鱼类模型（功能群 / 粒径谱）"]];
+  const create = async () => {
+    setBusy(true);
+    try {
+      if (mode === "template") {
+        // the host-comparison templates need all three lower-trophic models; the others use the project's
+        const multi: string[] = tpl.filter((d) => d === "benthos" || d === "hosts"), rest = tpl.filter((d) => !multi.includes(d));
+        const made = [
+          ...(rest.length ? await api.post<any[]>(`/projects/${project!.id}/designs`, { designs: rest, start: false }) : []),
+          ...(multi.length ? await api.post<any[]>(`/projects/${project!.id}/designs`, { designs: multi, hosts: ["ersem", "ecosmo", "ergom"], start: false }) : []),
+        ];
+        toast(`已添加 ${made.length} 组实验`, "ok");
+        onCreated(made[0]?.id);
+      } else {
+        const ids: string[] = [];
+        for (const tr of chosen) {
+          const c = await api.post<any>(`/projects/${project!.id}/configs`, { name: `${base.name}：${tr.name}`, description: `${tr.desc}（相对“${base.name}”只改这一处）`, spec: tr.spec, origin: `由“${base.name}”只改一处生成` });
+          ids.push(c.id);
+        }
+        const kl = KINDS.find(([k]) => k === kind)![1];
+        const e = await api.post<any>(`/projects/${project!.id}/experiments`, {
+          name: `${base.name} · ${kl.split("（")[0]}`, description: `基准是“${base.name}”。其余每个配置只改一处：${chosen.map((x) => x.name).join("、")}。`,
+          paper: "", design: "custom", host: base.spec.host, baseline: base.id,
+          items: [{ config_id: base.id, label: base.name }, ...chosen.map((x, i) => ({ config_id: ids[i], label: `${base.name}：${x.name}` }))],
+        });
+        toast("实验已创建", "ok");
+        onCreated(e.id);
+      }
+    } catch (err: any) { toast(String(err.message), "bad"); } finally { setBusy(false); }
+  };
+  return (
+    <Modal title="新实验" icon="beaker" onClose={onClose} width={720} footer={<>
+      <a className="link small" onClick={onPick}>直接挑选已有配置组成实验…</a>
+      <span className="grow" />
+      <Btn onClick={onClose}>取消</Btn>
+      <Btn variant="primary" icon={busy ? "loading" : "check"} spin={busy} disabled={busy || (mode === "one" ? !base || !chosen.length : !tpl.length)} onClick={create}>
+        {mode === "one" ? `创建实验（${chosen.length + 1} 个配置）` : `添加 ${tpl.length} 组实验`}
+      </Btn>
+    </>}>
+      <div className="col" style={{ gap: 12 }} data-guide="new-exp-modal">
+        <Seg value={mode} onChange={setMode} options={[["one", "基准 + 只改一处"], ["template", "从模板开始"]]} />
+        {mode === "one" ? (
+          <div className="form" style={{ gridTemplateColumns: "110px minmax(0,1fr)" }}>
+            <span className="label">基准</span>
+            <span className="control"><Select value={bid} onChange={(v) => { setBid(v); setOff([]); }}>{configs.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></span>
+            <span /><span className="hint">其余配置都和它比较，所有百分比都相对它计算。{base && <>当前：{HOST_LABEL[base.spec.host]} · {HTL_LABEL[base.spec.htl.kind]}{base.spec.htl.kind === "mizer" ? (base.spec.htl.mizer.feedback === false ? "（单向）" : "（双向）") : ""}</>}</span>
+            <span className="label">只改哪一处</span>
+            <span className="control"><Select value={kind} onChange={(v) => { setKind(v); setOff([]); }}>{KINDS.map(([k, l]) => <option key={k} value={k}>{l}</option>)}</Select></span>
+            {kind === "host" && <><span className="label">换成</span><span className="control row" style={{ gap: 14 }}>{Object.keys(HOST_LABEL).filter((h) => h !== base?.spec.host).map((h) => <Check key={h} checked={hostSel.includes(h)} onChange={(v) => setHostSel(v ? [...hostSel, h] : hostSel.filter((x) => x !== h))}>{HOST_LABEL[h]}</Check>)}</span></>}
+            <span className="label">生成的对照</span>
+            <span className="control col" style={{ gap: 4, alignItems: "stretch" }}>
+              {!all.length ? <span className="soft small">{kind === "feedback" ? "基准里没有粒径谱鱼类，没有反馈可改。先选一个含 MIZER 的基准。" : kind === "host" ? "勾选要换成的模型。" : "这个基准没有可改的项。"}</span>
+                : all.map((tr) => <Check key={tr.name} checked={!off.includes(tr.name)} onChange={(v) => setOff(v ? off.filter((x) => x !== tr.name) : [...off, tr.name])}><b>{tr.name}</b><span className="soft small">　{tr.desc}</span></Check>)}
+            </span>
+            <span /><span className="hint">要把某个参数取几档（例如死亡率 ×0.5…×1.5），或两个参数组合成相图，用<a className="link" onClick={onScan}>参数扫描…</a>。</span>
+          </div>
+        ) : (
+          <div className="options">
+            {((t.data as any)?.designs ?? []).map((d: any) => (
+              <label key={d.id} className={`option ${tpl.includes(d.id) ? "on" : ""}`} style={have.has(d.id) ? { opacity: 0.55 } : undefined}>
+                <input type="checkbox" disabled={have.has(d.id)} checked={tpl.includes(d.id)} onChange={() => setTpl(tpl.includes(d.id) ? tpl.filter((x) => x !== d.id) : [...tpl, d.id])} />
+                <span><span className="t">{d.label}{have.has(d.id) ? "（已在项目里）" : ""}</span><span className="d">{d.question}　{d.description}</span></span>
+              </label>
+            ))}
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** The experiment's items with its baseline first: the order every comparison uses. */
+export function baselineFirst(exp: any): any[] {
+  const b = exp.items.find((i: any) => i.config_id === exp.baseline);
+  return b ? [b, ...exp.items.filter((i: any) => i !== b)] : exp.items;
 }
 
 function ScanModal({ configs, onClose, onCreated }: { configs: any[]; onClose: () => void; onCreated: (e: any) => void }) {
@@ -156,6 +309,7 @@ function ScanModal({ configs, onClose, onCreated }: { configs: any[]; onClose: (
     const d = hosts?.htl_defaults?.[cfg.spec.host];
     if (cfg.spec.htl.kind === "e2e" && d) {
       const on: Record<string, boolean> = { MB: cfg.spec.htl.e2e.macrobenthos, F1: cfg.spec.htl.e2e.fish1, F2: cfg.spec.htl.e2e.fish2 };
+      if (on.MB) opts.push({ id: "e2e.MB.grazing_factor", label: "MB · 摄食能力倍数（全部饵料的摄食率一起缩放）", param: { kind: "e2e", group: "MB", key: "grazing_factor", label: "MB摄食×" }, def: cfg.spec.htl.e2e.params?.MB?.grazing_factor ?? 1 });
       for (const g of ["MB", "F1", "F2"]) if (on[g]) for (const r of d[g].params) opts.push({ id: `e2e.${g}.${r.key}`, label: `${g} · ${r.label}（${r.key}）`, param: { kind: "e2e", group: g, key: r.key, label: `${g}.${r.key}` }, def: cfg.spec.htl.e2e.params?.[g]?.[r.key] ?? r.value });
     }
     if (cfg.spec.htl.kind === "mizer" && d) {
@@ -168,6 +322,12 @@ function ScanModal({ configs, onClose, onCreated }: { configs: any[]; onClose: (
   }
   const sel = opts.find((o) => o.id === pkey) ?? opts[0];
   const values = vals.split(/[,，\s]+/).map(Number).filter((x) => isFinite(x) && vals.trim() !== "");
+  // optional second parameter: every combination of the two lists (a phase diagram)
+  const [pkey2, setPkey2] = useState("");
+  const [vals2, setVals2] = useState("");
+  const sel2 = opts.find((o) => o.id === pkey2 && o.id !== "override");
+  const values2 = sel2 ? vals2.split(/[,，\s]+/).map(Number).filter((x) => isFinite(x) && vals2.trim() !== "") : [];
+  const total = sel2 ? values.length * values2.length : values.length;
   const suggest = (def?: number) => def === undefined ? "" : [0.5, 0.75, 1, 1.25, 1.5].map((f) => +(def * f).toPrecision(3)).join(", ");
   // pre-fill a sensible ±50 % sweep around the current value whenever the parameter changes
   useEffect(() => { setVals(suggest(sel?.def)); }, [cid, sel?.id]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -176,15 +336,17 @@ function ScanModal({ configs, onClose, onCreated }: { configs: any[]; onClose: (
     setBusy(true);
     try {
       const param = sel.id === "override" ? { kind: "override", path, label: path.split("/").slice(-1)[0] } : sel.param;
-      const e = await api.post(`/projects/${project!.id}/scan`, { config_id: cid, param, values, start });
-      toast(start ? `已创建扫描并提交 ${values.length} 次运行` : "已创建扫描实验", "ok");
+      const e = sel2 && values2.length
+        ? await api.post(`/projects/${project!.id}/scan2d`, { config_id: cid, x: { param, values, label: param.label }, y: { param: sel2.param, values: values2, label: sel2.param.label }, start })
+        : await api.post(`/projects/${project!.id}/scan`, { config_id: cid, param, values, start });
+      toast(start ? `已创建扫描并提交 ${total} 次运行` : "已创建扫描实验", "ok");
       onCreated(e);
     } catch (err: any) { toast(err.message, "bad"); } finally { setBusy(false); }
   };
   return (
-    <Modal title="参数扫描" icon="settings" onClose={onClose} width={640} footer={<>
+    <Modal title={sel2 ? "参数扫描（二维）" : "参数扫描"} icon="settings" onClose={onClose} width={640} footer={<>
       <Btn onClick={onClose}>取消</Btn>
-      <Btn variant="primary" icon={busy ? "loading" : "play"} spin={busy} disabled={busy || !values.length || (sel?.id === "override" && !path)} onClick={create}>{start ? `创建并运行 ${values.length} 次` : "创建"}</Btn>
+      <Btn variant="primary" icon={busy ? "loading" : "play"} spin={busy} disabled={busy || !values.length || (sel?.id === "override" && !path)} onClick={create}>{start ? `创建并运行 ${total} 次` : "创建"}</Btn>
     </>}>
       <div className="form" style={{ gridTemplateColumns: "100px minmax(0,1fr)" }}>
         <span className="label">基础配置</span>
@@ -195,7 +357,10 @@ function ScanModal({ configs, onClose, onCreated }: { configs: any[]; onClose: (
         {sel?.def !== undefined && <><span className="label">当前值</span><span className="control mono">{sel.def}</span></>}
         <span className="label">取值</span>
         <span className="control"><input className="input mono" value={vals} onChange={(e) => setVals(e.target.value)} placeholder={suggest(sel?.def) || "例如 0.2, 0.4, 0.6, 0.8"} />{sel?.def !== undefined && <Btn size="sm" onClick={() => setVals(suggest(sel.def))}>×0.5…1.5</Btn>}</span>
-        <span /><span className="hint">每个取值生成一个配置并放进同一组实验；运行后在“结果分析 → 图版 → 参数扫描响应”查看指标随参数的变化。</span>
+        <span className="label">第二个参数</span>
+        <span className="control"><Select value={pkey2} onChange={(v) => { setPkey2(v); const o = opts.find((x) => x.id === v); setVals2(o ? suggest(o.def) : ""); }}><option value="">不用（一维扫描）</option>{opts.filter((o) => o.id !== "override" && o.id !== sel?.id).map((o) => <option key={o.id} value={o.id}>{o.label}</option>)}</Select></span>
+        {sel2 && <><span className="label">取值</span><span className="control"><input className="input mono" value={vals2} onChange={(e) => setVals2(e.target.value)} /></span></>}
+        <span /><span className="hint">{sel2 ? `两个参数的所有组合各生成一个配置（共 ${total} 个），彼此独立地算到稳态，拼成一张相图。` : "每个取值生成一个配置并放进同一组实验；运行后在“自由分析 → 图版 → 参数扫描响应”查看指标随参数的变化。"}</span>
         <span /><span className="control"><Check checked={start} onChange={setStart}>创建后立即运行</Check></span>
       </div>
     </Modal>
@@ -249,14 +414,14 @@ function AllRuns({ runs, jobFor, analyze, onFile, reload, pid }: { runs: any[]; 
 
 function ExpEditor({ exp, configs, onClose, onSaved }: { exp: any; configs: any[]; onClose: () => void; onSaved: () => void }) {
   const { project, toast } = useApp();
-  const [e, setE] = useState<any>(structuredClone(exp));
+  const [e, setE] = useState<any>(() => ({ ...structuredClone(exp), items: baselineFirst(structuredClone(exp)) }));
   const idx = (id: string) => e.items.findIndex((i: any) => i.config_id === id);
   return (
     <Modal title={exp.id ? "编辑实验" : "新实验"} icon="beaker" onClose={onClose} width={640} footer={<>
       {exp.id && <Btn className="danger-text" icon="trash" onClick={async () => { if (await ask("删除该实验？运行记录会保留。", { danger: true, ok: "删除" })) { await api.del(`/projects/${project!.id}/experiments/${exp.id}`); onSaved(); } }}>删除</Btn>}
       <span className="grow" />
       <Btn onClick={onClose}>取消</Btn>
-      <Btn variant="primary" icon="check" onClick={async () => { await api.post(`/projects/${project!.id}/experiments`, e); toast("实验已保存", "ok"); onSaved(); }}>保存</Btn>
+      <Btn variant="primary" icon="check" onClick={async () => { await api.post(`/projects/${project!.id}/experiments`, { ...e, baseline: e.items[0]?.config_id ?? null }); toast("实验已保存", "ok"); onSaved(); }}>保存</Btn>
     </>}>
       <div className="col" style={{ gap: 12 }}>
         <div className="field"><label>名称</label><input className="input" value={e.name} onChange={(x) => setE({ ...e, name: x.target.value })} /></div>

@@ -89,44 +89,64 @@ def _cfg(name: str, desc: str, spec: dict, origin: str) -> dict:
 
 HOST_NAME = {"ecosmo": "ECOSMO", "ersem": "ERSEM", "ergom": "ERGOM"}
 
-# Experiment designs: each answers one research question and creates its own configurations.
+# Experiment templates (designs): ready-made controlled comparisons a researcher can start from. Each
+# creates its configurations and an experiment whose "baseline" names the configuration every other one
+# is compared with.
 # "ref" is the published study the design follows (shown as a citation, not as the design's identity).
 DESIGNS = {
     "baseline": {
-        "label": "单个低营养级模型", "hosts": "any",
-        "question": "站点的物理与低营养级生态是什么样的？",
-        "description": "仅运行所选宿主的低营养级模型，作为基准对照；后续可在食物网配置页中接入高营养级模块。",
+        "label": "低营养级基线", "hosts": "any",
+        "question": "只有营养盐和浮游生物时，这片海一年怎么转？",
+        "description": "只运行低营养级模型（不加鱼和底栖），看冬季混合、春季水华和夏季分层。适合作为其他实验的参照。",
         "runs_per_host": 1, "ref": "",
     },
     "topdown": {
-        "label": "高营养级的下行控制", "hosts": "any",
-        "question": "鱼类和底栖动物对浮游生物有多大影响？",
-        "description": "每个宿主包含 5 组对照配置：仅低营养级 / 耦合大型底栖 / 耦合鱼类 / 鱼类+底栖（完整耦合）/ 仅将浮游动物死亡率上调 20%（检验上调闭合死亡率能否替代显式鱼类捕食）。",
+        "label": "下行控制", "hosts": "any",
+        "question": "鱼和底栖对浮游生物有多大影响？调高死亡率能否代替显式的鱼？",
+        "description": "以只有浮游生物的水柱为基准，分别加入底栖、加入鱼、两者都加，以及不加鱼只把浮游动物死亡率调高 20%。可以检验鱼和底栖的效应是否可以简单相加。",
         "runs_per_host": 5, "ref": PAPER2 + " §3.3",
+    },
+    "benthos": {
+        "label": "拿掉底栖", "hosts": "any",
+        "question": "拿掉大型底栖动物后，鱼类如何响应？不同宿主模型是否一致？",
+        "description": "以鱼和底栖都在的完整食物网为基准，只拿掉大型底栖动物。选几个低营养级模型就各算一遍。",
+        "runs_per_host": 2, "ref": PAPER2 + " §3.4",
     },
     "hosts": {
         "label": "宿主模型对比", "hosts": "multi",
-        "question": "模拟结论是否依赖所选用的低营养级宿主模型？",
-        "description": "将同一套功能群高营养级（鱼 1、鱼 2、大型底栖动物）分别耦合至所选的各个宿主模型，对比各宿主的生态响应是否一致（需至少选择两个宿主）。",
+        "question": "同一套鱼和底栖接到不同的低营养级模型上，结果是否一致？",
+        "description": "把同一套鱼和底栖分别接到所选的几个低营养级模型上，比较完整食物网的结果（至少选两个模型）。",
         "runs_per_host": 1, "ref": PAPER2 + " §3.5",
     },
     "coupling": {
-        "label": "耦合方式：单向 vs 双向", "hosts": "ersem",
-        "question": "高营养级反馈会如何改变浮游生物与鱼类群落？",
-        "description": "在 ERSEM 宿主上耦合 MIZER 粒径谱鱼类群落：对比仅低营养级基线、单向耦合（鱼类不反馈影响浮游生物）与双向耦合（摄食、排泄与呼吸完整反馈）。",
+        "label": "单向 vs 双向", "hosts": "ersem",
+        "question": "鱼对饵料的反馈（双向耦合）会改变什么？",
+        "description": "以单向耦合为基准（鱼吃浮游动物，但不从水里扣掉），换成双向耦合（吃多少扣多少，呼吸排泄还回水里），另附一个没有鱼的运行作参照。",
         "runs": 3, "ref": PAPER1 + " §2.3",
     },
     "framework": {
-        "label": "高营养级表示方式：功能群 vs 粒径谱", "hosts": "ersem",
-        "question": "采用功能群还是粒径谱表征鱼类，模拟结果有何差异？",
-        "description": "在同一 ERSEM 水柱上分别接入功能群模块（E2E：鱼 1、鱼 2、大型底栖）与粒径谱模块（MIZER，100 个体重档），并与无鱼基线对比。",
+        "label": "功能群 vs 粒径谱", "hosts": "ersem",
+        "question": "用功能群还是粒径谱表示鱼，结果有何差异？",
+        "description": "以没有鱼的水柱为基准，分别接入按“吃什么、住哪里”分组的功能群模型和按体重分档的粒径谱模型。",
         "runs": 3, "ref": f"{PAPER1}; {PAPER2}",
+    },
+    "threshold": {
+        "label": "底栖临界点扫描", "hosts": "first",
+        "question": "底栖摄食能力和死亡损耗变化时，系统是渐变还是突变？",
+        "description": "底栖摄食能力取 6 档、死亡与采捕损耗取 3 档，组合成 18 个彼此独立的固定情景，各自从同一初态算到稳态，拼成一张相图。需要较长积分（建议 50 年以上）。",
+        "runs": 18, "ref": "",
     },
 }
 
+# the two-parameter grid of the threshold template: macrobenthos feeding (fraction of the default) x loss rate
+THRESHOLD_X = [1.0, 0.5, 0.25, 0.1, 0.05, 0.02]
+THRESHOLD_Y = [0.001, 0.003, 0.01]
+
 
 def design_contents(designs: list[str], hosts: list[str]) -> tuple[list[dict], list[dict]]:
-    """(configs, experiments) for a set of experiment designs and lower-trophic hosts."""
+    """(configs, experiments) for a set of experiment designs and lower-trophic hosts.
+
+    Each experiment carries its design id, its host and the key of its baseline configuration."""
     hosts = [h for h in hosts if h in HOST_NAME] or ["ersem"]
     configs: dict[str, dict] = {}
     experiments: list[dict] = []
@@ -138,24 +158,32 @@ def design_contents(designs: list[str], hosts: list[str]) -> tuple[list[dict], l
             configs[key] = c
         return key
 
-    def e2e_cfgs(h: str) -> dict[str, str]:
+    def exp(design: str, name: str, keys: list[str], baseline: str, host: str | None, labels: dict | None = None, **extra) -> None:
+        D = DESIGNS[design]
+        experiments.append({"name": name, "description": D["description"], "paper": D["ref"], "design": design,
+                            "host": host, "baseline_key": baseline,
+                            "items": [{"key": k, "label": (labels or {}).get(k, configs[k]["name"])} for k in keys], **extra})
+
+    def e2e_cfgs(h: str, only: tuple[str, ...] | None = None) -> dict[str, str]:
+        """The five E2E configurations of a host; ``only`` creates just the named ones."""
         L = HOST_NAME[h]
         zoo = 0.8 if h == "ecosmo" else 1.0  # ECOSMO's zooplankton closure is lowered when fish are coupled
         ref = DESIGNS["topdown"]["ref"]
-        return {
-            "ltl": cfg(f"{h}_ltl", f"{L} 仅低营养级", "不含鱼类和大型底栖动物，作为低营养级基线", {"host": h, "htl": {"kind": "none"}}, ref),
-            "mb": cfg(f"{h}_mb", f"{L} + 大型底栖", "仅耦合大型底栖动物功能群", {"host": h, "htl": {"kind": "e2e", "e2e": {"macrobenthos": True, "fish1": False, "fish2": False}}, "ltl": {"zoo_mortality_factor": zoo}}, ref),
-            "fish": cfg(f"{h}_fish", f"{L} + 鱼类", "耦合两个鱼类功能群（浮游食性、底栖/鱼食性），不含大型底栖动物", {"host": h, "htl": {"kind": "e2e", "e2e": {"macrobenthos": False, "fish1": True, "fish2": True}}, "ltl": {"zoo_mortality_factor": zoo}}, ref),
-            "control": cfg(f"{h}_control", f"{L} + 鱼类 + 底栖（完整）", "同时耦合两个鱼类功能群与大型底栖动物功能群", {"host": h, "htl": {"kind": "e2e"}, "ltl": {"zoo_mortality_factor": zoo}}, ref),
-            "zoo120": cfg(f"{h}_zoo120", f"{L} 浮游动物死亡率 +20%", "不含鱼类，仅将浮游动物闭合死亡率提高 20%，用于同显式鱼类捕食对照", {"host": h, "htl": {"kind": "none"}, "ltl": {"zoo_mortality_factor": 1.2}}, ref),
+        make = {
+            "ltl": lambda: cfg(f"{h}_ltl", f"{L} 仅低营养级", "只有营养盐和浮游生物，没有鱼和底栖", {"host": h, "htl": {"kind": "none"}}, ref),
+            "mb": lambda: cfg(f"{h}_mb", f"{L} + 大型底栖", "只加入海底的大型底栖动物（贝类、多毛类等）", {"host": h, "htl": {"kind": "e2e", "e2e": {"macrobenthos": True, "fish1": False, "fish2": False}}, "ltl": {"zoo_mortality_factor": zoo}}, ref),
+            "fish": lambda: cfg(f"{h}_fish", f"{L} + 鱼类", "只加入两类鱼（中上层吃浮游动物的鱼、贴底吃底栖和小鱼的鱼），没有底栖", {"host": h, "htl": {"kind": "e2e", "e2e": {"macrobenthos": False, "fish1": True, "fish2": True}}, "ltl": {"zoo_mortality_factor": zoo}}, ref),
+            "control": lambda: cfg(f"{h}_control", f"{L} + 鱼类 + 底栖（完整）", "两类鱼和大型底栖动物都在，是最完整的食物网", {"host": h, "htl": {"kind": "e2e"}, "ltl": {"zoo_mortality_factor": zoo}}, ref),
+            "zoo120": lambda: cfg(f"{h}_zoo120", f"{L} 浮游动物死亡率 +20%", "不加鱼，只把浮游动物的经验死亡率调高 20%，假装被模型外的鱼吃掉", {"host": h, "htl": {"kind": "none"}, "ltl": {"zoo_mortality_factor": 1.2}}, ref),
         }
+        return {k: f() for k, f in make.items() if only is None or k in only}
 
     def mizer_cfgs() -> dict[str, str]:
         ref = DESIGNS["coupling"]["ref"]
         return {
-            "baseline": cfg("ersem_ltl", "ERSEM 仅低营养级", "不含鱼类和大型底栖动物，作为低营养级基线", {"host": "ersem", "htl": {"kind": "none"}}, ref),
-            "offline": cfg("mizer_offline", "ERSEM + MIZER 单向", "鱼类由浮游生物饵料驱动，但摄食不消耗浮游生物（feedback: false）", {"host": "ersem", "htl": {"kind": "mizer", "mizer": {"feedback": False}}}, ref),
-            "twoway": cfg("mizer_twoway", "ERSEM + MIZER 双向", "鱼类的摄食、排泄与呼吸完整反馈至 ERSEM，并关闭中型浮游动物原有的种内捕食与基础死亡闭合项", {"host": "ersem", "htl": {"kind": "mizer", "mizer": {"feedback": True}}, "ltl": {"z4_cannibalism": False, "z4_basal_mortality": False}}, ref),
+            "baseline": cfg("ersem_ltl", "ERSEM 仅低营养级", "只有营养盐和浮游生物，没有鱼和底栖", {"host": "ersem", "htl": {"kind": "none"}}, ref),
+            "offline": cfg("mizer_offline", "ERSEM + MIZER 单向", "鱼吃浮游动物长大，但吃掉的饵料不从水里扣除，呼吸排泄也不还回水里", {"host": "ersem", "htl": {"kind": "mizer", "mizer": {"feedback": False}}}, ref),
+            "twoway": cfg("mizer_twoway", "ERSEM + MIZER 双向", "鱼吃多少就从水里扣多少，呼吸和排泄按比例还回水里；同时去掉浮游动物原来用来代替鱼的经验死亡项", {"host": "ersem", "htl": {"kind": "mizer", "mizer": {"feedback": True}}, "ltl": {"z4_cannibalism": False, "z4_basal_mortality": False}}, ref),
         }
 
     for d in designs:
@@ -164,25 +192,46 @@ def design_contents(designs: list[str], hosts: list[str]) -> tuple[list[dict], l
             continue
         if d == "baseline":
             for h in hosts:
-                k = cfg(f"{h}_ltl", f"{HOST_NAME[h]} 仅低营养级", "不含鱼类和大型底栖动物，作为低营养级基线", {"host": h, "htl": {"kind": "none"}}, "")
-                experiments.append({"name": f"{HOST_NAME[h]} 低营养级", "description": D["question"], "paper": "", "items": [{"key": k, "label": configs[k]["name"]}]})
+                k = e2e_cfgs(h, ("ltl",))["ltl"]
+                exp(d, f"低营养级基线 · {HOST_NAME[h]}", [k], k, h)
         elif d == "topdown":
             for h in hosts:
                 c = e2e_cfgs(h)
-                order = ["ltl", "mb", "fish", "control", "zoo120"]
-                experiments.append({"name": f"下行控制 · {HOST_NAME[h]}", "description": D["description"], "paper": D["ref"],
-                                    "items": [{"key": c[k], "label": configs[c[k]]["name"]} for k in order]})
+                exp(d, f"下行控制 · {HOST_NAME[h]}", [c[k] for k in ("ltl", "mb", "fish", "control", "zoo120")], c["ltl"], h)
+        elif d == "benthos":
+            for h in hosts:
+                c = e2e_cfgs(h, ("control", "fish"))
+                exp(d, f"拿掉底栖 · {HOST_NAME[h]}", [c["control"], c["fish"]], c["control"], h,
+                    {c["control"]: f"{HOST_NAME[h]} 完整食物网", c["fish"]: f"{HOST_NAME[h]} 拿掉底栖"})
         elif d == "hosts" and len(hosts) >= 2:
-            items = [{"key": e2e_cfgs(h)["control"], "label": f"{HOST_NAME[h]} 完整"} for h in hosts]
-            experiments.append({"name": "宿主模型对比", "description": D["description"], "paper": D["ref"], "items": items})
+            keys = [e2e_cfgs(h, ("control",))["control"] for h in hosts]
+            exp(d, "宿主模型对比", keys, keys[0], None, {k: f"{HOST_NAME[h]} 完整" for k, h in zip(keys, hosts)})
         elif d == "coupling":
             c = mizer_cfgs()
-            experiments.append({"name": "耦合方式：单向 vs 双向", "description": D["description"], "paper": D["ref"],
-                                "items": [{"key": c[k], "label": configs[c[k]]["name"]} for k in ("baseline", "offline", "twoway")]})
+            # the one-way run is the baseline: the question is what the feedback changes
+            exp(d, "单向 vs 双向", [c["offline"], c["twoway"], c["baseline"]], c["offline"], "ersem")
         elif d == "framework":
-            m, e = mizer_cfgs(), e2e_cfgs("ersem")
-            experiments.append({"name": "功能群 vs 粒径谱", "description": D["description"], "paper": D["ref"],
-                                "items": [{"key": m["baseline"], "label": "ERSEM 仅低营养级"}, {"key": e["control"], "label": "ERSEM + 功能群（E2E）"}, {"key": m["twoway"], "label": "ERSEM + 粒径谱（MIZER 双向）"}]})
+            m, e = mizer_cfgs(), e2e_cfgs("ersem", ("control",))
+            exp(d, "功能群 vs 粒径谱", [m["baseline"], e["control"], m["twoway"]], m["baseline"], "ersem",
+                {m["baseline"]: "ERSEM 仅低营养级", e["control"]: "ERSEM + 功能群（E2E）", m["twoway"]: "ERSEM + 粒径谱（MIZER 双向）"})
+        elif d == "threshold":
+            h = hosts[0]
+            base = e2e_cfgs(h, ("control",))["control"]
+            spec0 = configs[base]["spec"]
+            keys, cells = [], {}
+            for x in THRESHOLD_X:
+                for y in THRESHOLD_Y:
+                    s = _apply_param(_apply_param(spec0, {"kind": "e2e", "group": "MB", "key": "grazing_factor"}, x),
+                                     {"kind": "e2e", "group": "MB", "key": "m"}, y)
+                    k = cfg(f"{h}_thr_{x:g}_{y:g}", f"{HOST_NAME[h]} 底栖摄食×{x:g} · 损耗 {y:g}",
+                            f"底栖摄食能力为默认值的 {x:g} 倍，每日死亡与采捕损耗 {y:g} d⁻¹，其余同完整食物网", s, "")
+                    keys.append(k)
+                    cells[k] = {"x": x, "y": y}
+            experiments.append({"name": f"底栖临界点扫描 · {HOST_NAME[h]}", "description": D["description"], "paper": "",
+                                "design": d, "host": h, "baseline_key": keys[0],
+                                "items": [{"key": k, "label": f"摄食×{cells[k]['x']:g} · 损耗 {cells[k]['y']:g}", **cells[k]} for k in keys],
+                                "scan2d": {"x": {"label": "底栖摄食能力（相对默认值）", "values": THRESHOLD_X},
+                                           "y": {"label": "底栖死亡与采捕损耗 (d⁻¹)", "values": THRESHOLD_Y}}})
     # the low-trophic baseline of the MIZER designs and of the E2E designs is the same configuration
     return list(configs.values()), experiments
 
@@ -250,18 +299,60 @@ def create_project(name: str, template: str = "", site: dict | None = None, simu
         "simulation": sim, "created": _now(), "modified": _now(),
     }
     _write(d / "project.json", proj)
-    configs, experiments = design_contents(designs, hosts)
+    _write_contents(d, *design_contents(designs, hosts))
+    return proj
+
+
+def _write_contents(d: Path, configs: list[dict], experiments: list[dict]) -> list[dict]:
+    """Write design configurations and experiments into a project folder.
+
+    Configurations already present (same design key) are reused, so adding a template to an existing
+    project shares its baseline runs instead of duplicating them. Experiments already present (same design
+    and host) are skipped. Returns the experiments written."""
     key_to_id = {}
+    for f in (d / "configs").glob("*.json") if (d / "configs").exists() else []:
+        c = _read(f)
+        if c.get("key"):
+            key_to_id.setdefault(c["key"], c["id"])
     for c in configs:
+        if c["key"] in key_to_id:
+            continue
         cid = uuid.uuid4().hex[:8]
         key_to_id[c["key"]] = cid
         _write(d / "configs" / f"{cid}.json", {"id": cid, "created": _now(), **c})
-    for e in experiments:
+    have = set()
+    for f in (d / "experiments").glob("*.json") if (d / "experiments").exists() else []:
+        e = _read(f)
+        if e.get("design"):
+            have.add((e["design"], e.get("host")))
+    out = []
+    for n, e in enumerate(experiments):
+        if (e["design"], e.get("host")) in have:
+            continue
         eid = uuid.uuid4().hex[:8]
-        items = [{"config_id": key_to_id[i["key"]], "label": i["label"]} for i in e["items"]]
-        _write(d / "experiments" / f"{eid}.json", {"id": eid, "created": _now(), "name": e["name"],
-                                                   "description": e["description"], "paper": e["paper"], "items": items})
-    return proj
+        items = [{**{k: v for k, v in i.items() if k != "key"}, "config_id": key_to_id[i["key"]]} for i in e["items"]]
+        rec = {"id": eid, "created": _now(), "order": n, **{k: v for k, v in e.items() if k not in ("items", "baseline_key")},
+               "baseline": key_to_id[e["baseline_key"]], "items": items}
+        _write(d / "experiments" / f"{eid}.json", rec)
+        out.append(rec)
+    return out
+
+
+def add_designs(pid: str, designs: list[str], hosts: list[str] | None = None) -> list[dict]:
+    """Add experiments from built-in templates (designs) to an existing project."""
+    d = project_dir(pid)
+    p = _read(d / "project.json")
+    hosts = hosts or p.get("hosts") or ["ersem"]
+    bad = [x for x in designs if x not in DESIGNS] + [h for h in hosts if h not in HOST_NAME]
+    if bad:
+        raise ValueError(f"未知的实验模板或宿主：{', '.join(bad)}")
+    if "hosts" in designs and len(hosts) < 2:
+        raise ValueError("宿主模型对比需要至少两个低营养级模型")
+    out = _write_contents(d, *design_contents(designs, hosts))
+    p["designs"] = sorted(set(p.get("designs", [])) | set(designs), key=list(DESIGNS).index)
+    p["modified"] = _now()
+    _write(d / "project.json", p)
+    return out
 
 
 def get_project(pid: str) -> dict:
@@ -335,7 +426,43 @@ def delete_config(pid: str, cid: str) -> None:
 # experiments
 def list_experiments(pid: str) -> list[dict]:
     d = project_dir(pid) / "experiments"
-    return sorted((_read(f) for f in d.glob("*.json")), key=lambda c: c.get("created", "")) if d.exists() else []
+    exps = sorted((_read(f) for f in d.glob("*.json")), key=lambda c: (c.get("created", ""), c.get("order", 0))) if d.exists() else []
+    if any("design" not in e for e in exps):
+        cfgs = {c["id"]: c for c in list_configs(pid)}
+        for e in exps:
+            if "design" not in e:
+                _infer_design(e, cfgs)
+    return exps
+
+
+def _infer_design(e: dict, cfgs: dict) -> None:
+    """Experiments written before designs were recorded: recognise them by name and content (not saved)."""
+    n = e.get("name", "")
+    specs = [cfgs.get(i["config_id"], {}).get("spec", {}) for i in e.get("items", [])]
+    if e.get("scan"):
+        d = "scan"
+    elif n.startswith("下行控制"):
+        d = "topdown"
+    elif "单向" in n and "双向" in n:
+        d = "coupling"
+    elif "功能群" in n and "粒径谱" in n:
+        d = "framework"
+    elif n.startswith("宿主模型对比"):
+        d = "hosts"
+    elif n.endswith("低营养级") and len(specs) == 1:
+        d = "baseline"
+    else:
+        d = None
+    e["design"] = d
+    hosts = {s.get("host") for s in specs if s}
+    e["host"] = hosts.pop() if len(hosts) == 1 else None
+    items = e.get("items", [])
+    base = items[0]["config_id"] if items else None
+    if d == "coupling":
+        for i, s in zip(items, specs):
+            if (s.get("htl") or {}).get("kind") == "mizer" and not (s["htl"].get("mizer") or {}).get("feedback", True):
+                base = i["config_id"]
+    e["baseline"] = base
 
 
 def save_experiment(pid: str, data: dict) -> dict:
@@ -430,6 +557,33 @@ def create_scan(pid: str, data: dict) -> dict:
         items.append({"config_id": c["id"], "label": f"{label} = {v:g}"})
     exp = save_experiment(pid, {"name": data.get("name") or f"参数扫描：{label}（{base['name']}）",
                                 "description": f"{label} 取 {', '.join(f'{v:g}' for v in values)}，其余设置同“{base['name']}”。",
-                                "paper": "", "items": items,
+                                "paper": "", "items": items, "design": "scan", "host": base["spec"]["host"],
+                                "baseline": items[0]["config_id"],
                                 "scan": {"param": param, "label": label, "values": values, "base_config": base["id"]}})
     return exp
+
+
+def create_scan2d(pid: str, data: dict) -> dict:
+    """A grid of configurations over two parameters (a phase diagram), in one experiment."""
+    base = get_config(pid, data["config_id"])
+    px, py = data["x"], data["y"]
+    xs, ys = [float(v) for v in px["values"]], [float(v) for v in py["values"]]
+    if not xs or not ys:
+        raise ValueError("两个参数都至少要给出一个取值")
+    lx = px["param"].get("label") or px["param"].get("key")
+    ly = py["param"].get("label") or py["param"].get("key")
+    items = []
+    for x in xs:
+        for y in ys:
+            spec = _apply_param(_apply_param(base["spec"], px["param"], x), py["param"], y)
+            c = save_config(pid, {"name": f"{base['name']} · {lx}={x:g} · {ly}={y:g}",
+                                  "description": f"二维扫描：{lx} = {x:g}，{ly} = {y:g}（基于 {base['name']}）",
+                                  "spec": spec, "origin": f"二维扫描（{base['name']}）"})
+            items.append({"config_id": c["id"], "label": f"{lx}={x:g} · {ly}={y:g}", "x": x, "y": y})
+    return save_experiment(pid, {"name": data.get("name") or f"二维扫描：{lx} × {ly}（{base['name']}）",
+                                 "description": f"{lx} 取 {len(xs)} 档、{ly} 取 {len(ys)} 档，共 {len(items)} 个固定情景，其余设置同“{base['name']}”。",
+                                 "paper": "", "items": items, "design": "scan2d", "host": base["spec"]["host"],
+                                 "baseline": items[0]["config_id"],
+                                 "scan2d": {"x": {"label": px.get("label") or lx, "values": xs, "param": px["param"]},
+                                            "y": {"label": py.get("label") or ly, "values": ys, "param": py["param"]},
+                                            "base_config": base["id"]}})

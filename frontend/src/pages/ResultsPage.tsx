@@ -9,7 +9,7 @@ import { PlatesTab } from "../components/Plates";
 import { varName } from "../varnames";
 import { annualEvents, eventLayer, extremeEvents, headroom, smoothDays, useSiteLat } from "../components/annotate";
 import { ValidateTab } from "../components/Validate";
-import { ColumnReading, CompareReading, FigAside, HovReading, ProfileReading, ReadingToggle, SeriesReading, SpectrumReading, WebReading, useReadingOpen } from "../components/ResultReading";
+import { ColumnReading, CompareReading, FigAside, HovReading, ProfileReading, ReadingToggle, SeriesReading, SpectrumReading, WebReading, signedText, useReadingOpen } from "../components/ResultReading";
 
 type Tab = "compare" | "plates" | "hov" | "column" | "series" | "profile" | "spectrum" | "web" | "validate";
 const MONTH_AXIS = { tickvals: [1, 32, 60, 91, 121, 152, 182, 213, 244, 274, 305, 335], ticktext: ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"] };
@@ -74,7 +74,7 @@ export default function ResultsPage() {
           { id: "validate", label: "验证与稳态", icon: "verified", tip: "检查预热是否收敛，并与 WOA23 观测气候态对比" },
         ]} />
         {!selRuns.length ? <Empty icon="checklist" title="请在左侧勾选至少一次运行" /> : (
-          <div className="split-main" style={{ minHeight: 0 }}>
+          <div className="split-main" style={{ minHeight: 0 }} data-guide="results-main">
             {tab === "compare" && <CompareTab pid={p.id} runs={selRuns} />}
             {tab === "plates" && <PlatesTab pid={p.id} runs={selRuns} start={start} />}
             {tab === "validate" && <ValidateTab pid={p.id} run={selRuns[0]} />}
@@ -184,7 +184,7 @@ export function downloadCsv(name: string, rows: any[][]) {
 
 // ------------------------------------------------------------------ compare
 const KPI_KEYS = ["phyto", "zoo", "zoo_Z4_c", "F1_c", "fish_ww", "MB_c", "npp", "co2"];
-function CompareTab({ pid, runs }: { pid: string; runs: any[] }) {
+export function CompareTab({ pid, runs }: { pid: string; runs: any[] }) {
   const dark = useApp((s) => s.dark);
   const d = useAsync(() => api.post(`/projects/${pid}/results/compare`, { run_ids: runs.map((r) => r.id) }), [pid, runs.map((r) => r.id).join()]);
   if (d.loading) return <Loading text="计算分析时段内的年均指标…" />;
@@ -199,7 +199,7 @@ function CompareTab({ pid, runs }: { pid: string; runs: any[] }) {
       <div className="section">
         <div className="section-header"><Icon name="dashboard" /><h3>{runs.length > 1 ? `“${t.labels[last]}” 相对 “${t.labels[0]}”` : t.labels[0]}</h3><span className="soft small">分析时段年均值</span></div>
         <div className="stats">
-          {kpis.map((r: any) => <Stat key={r.key} k={r.label.trim()} v={fmt(r.values[last])} unit={r.units} delta={runs.length > 1 ? r.pct[last] : undefined} />)}
+          {kpis.map((r: any) => <Stat key={r.key} k={r.label.trim()} v={fmt(r.values[last])} unit={r.units} delta={runs.length > 1 ? r.pct[last] : undefined} note={runs.length > 1 && r.signed ? signedText(r.key, r.values[0], r.values[last]) : undefined} />)}
         </div>
       </div>
       {runs.length > 1 && pctRows.length > 0 && (
@@ -232,7 +232,7 @@ function CompareTab({ pid, runs }: { pid: string; runs: any[] }) {
               <tr key={r.key}>
                 <td style={{ paddingLeft: r.label.startsWith("  ") ? 30 : 12, color: r.label.startsWith("  ") ? "var(--fg-muted)" : undefined }}>{r.label.trim()}</td>
                 <td className="soft small">{r.units}</td>
-                {r.values.map((v: any, i: number) => <td key={i} className="num">{fmt(v)}{i > 0 && r.pct[i] !== null && <span className={`delta ${r.pct[i] > 0 ? "up" : r.pct[i] < 0 ? "down" : "zero"}`}>{r.pct[i] > 0 ? "+" : ""}{r.pct[i]}%</span>}</td>)}
+                {r.values.map((v: any, i: number) => <td key={i} className="num">{fmt(v)}{i > 0 && r.signed && r.diff?.[i] != null && <span className="delta zero">{signedText(r.key, r.values[0], v)}</span>}{i > 0 && r.pct[i] !== null && <span className={`delta ${r.pct[i] > 0 ? "up" : r.pct[i] < 0 ? "down" : "zero"}`}>{r.pct[i] > 0 ? "+" : ""}{r.pct[i]}%</span>}</td>)}
               </tr>
             ))}</tbody>
           </table>
@@ -243,7 +243,7 @@ function CompareTab({ pid, runs }: { pid: string; runs: any[] }) {
 }
 
 // ---------------------------------------------------------------------- hov
-function HovTab({ pid, runs, v, curVar, start }: { pid: string; runs: any[]; v: string; curVar: any; start?: string }) {
+export function HovTab({ pid, runs, v, curVar, start }: { pid: string; runs: any[]; v: string; curVar: any; start?: string }) {
   const dark = useApp((s) => s.dark);
   const [diff, setDiff] = useState(false);
   const [mld, setMld] = useState(true);
@@ -351,7 +351,7 @@ function HovProbe({ probe, panels, onClose }: { probe: { t: string; z: number; a
 
 // ------------------------------------------------------------------ column
 const FISH_PATH = "M0 0c4-4 10-5 15-2l4-3v10l-4-3c-5 3-11 2-15-2z";
-function ColumnTab({ pid, run, allVars, start }: { pid: string; run: any; allVars: any[]; start?: string }) {
+export function ColumnTab({ pid, run, allVars, start }: { pid: string; run: any; allVars: any[]; start?: string }) {
   const dark = useApp((s) => s.dark);
   const pick = (prefs: string[]) => prefs.find((x) => allVars.some((y) => y.name === x && y.depth)) ?? null;
   const keys = useMemo(() => allVars.length ? {
@@ -534,7 +534,7 @@ function DepthCallouts({ x, yOf, top, bottom, items }: { x: number; yOf: (z: num
 }
 
 // ------------------------------------------------------------------ series
-function SeriesTab({ pid, runs, v, curVar, start }: { pid: string; runs: any[]; v: string; curVar: any; start?: string }) {
+export function SeriesTab({ pid, runs, v, curVar, start }: { pid: string; runs: any[]; v: string; curVar: any; start?: string }) {
   const dark = useApp((s) => s.dark);
   const [mode, setMode] = useState<"integral" | "mean" | "surface" | "bottom">("integral");
   const [kind, setKind] = useState<"annual" | "series">("annual");
@@ -651,7 +651,7 @@ function spectrumSlope(w: number[], dens: (number | null)[], lo = 1, hi = 1000) 
 }
 
 // ----------------------------------------------------------------- spectrum
-function SpectrumTab({ pid, runs }: { pid: string; runs: any[] }) {
+export function SpectrumTab({ pid, runs }: { pid: string; runs: any[] }) {
   const dark = useApp((s) => s.dark);
   const [view, setView] = useState<"spectrum" | "time">("spectrum");
   const [open, toggle] = useReadingOpen();
@@ -689,7 +689,7 @@ function SpectrumTab({ pid, runs }: { pid: string; runs: any[] }) {
 }
 
 // ----------------------------------------------------------------- food web
-function WebTab({ pid, runs }: { pid: string; runs: any[] }) {
+export function WebTab({ pid, runs }: { pid: string; runs: any[] }) {
   const [i, setI] = useState(0);
   const run = runs[Math.min(i, runs.length - 1)];
   const data = useAsync(() => api.get(`/projects/${pid}/runs/${run.id}/foodweb`), [pid, run.id]);

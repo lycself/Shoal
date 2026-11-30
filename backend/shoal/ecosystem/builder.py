@@ -525,6 +525,12 @@ def _add_e2e_official(inst, host: Host, e2e: dict) -> None:
         if corrected:
             _official_corrections(host, params, coupling, CORRECTIONS_MB)
         _official_user(params, user.get("MB"), OFFICIAL_KEYS["MB"])
+        # "grazing_factor" scales every macrobenthos feeding rate at once (filtration weakened by heat,
+        # turbidity or hypoxia); the threshold-scan question varies it together with the mortality m
+        gf = (user.get("MB") or {}).get("grazing_factor")
+        if gf is not None:
+            for k in [k for k in params if re.match(r"^Gr(\d+|MB1Det|MB1Sed)$", k)]:
+                params[k] = float(params[k]) * float(gf)
         inst["MB"] = yamlio.cmap({"long_name": "macrobenthos", "model": "ecosmoe2e_mb",
                                   "parameters": yamlio.cmap(params), "coupling": yamlio.cmap(coupling),
                                   "initialization": yamlio.cmap({"c": float(_pick(OFFICIAL_MB["c"], host.id))})})

@@ -33,7 +33,8 @@ export default function FoodWebPage() {
       <Split header={
       <div className="page-header">
         <div>
-          <div className="row"><PanelToggle id="foodweb" label="配置列表" /><div className="page-title">食物网配置</div><HelpLink chapter="05-hosts" title="三个宿主与高营养级模块（教程）" /></div>
+          <div className="row"><PanelToggle id="foodweb" label="配置列表" /><div className="page-title">食物网配置</div><HelpLink chapter="05-hosts" title="三个宿主与高营养级模块（学习库）" /></div>
+          <div className="page-hint">一个配置 = 模型里有哪些生物、怎么相互作用。改动后“另存为”一份，再到“实验与运行”和原配置组成对照。</div>
         </div>
       </div>
       } id="foodweb" label="配置列表" initial={270} side={

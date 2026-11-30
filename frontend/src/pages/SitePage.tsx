@@ -28,7 +28,8 @@ export default function SitePage() {
       <Split header={<>
       <div className="page-header">
         <div>
-          <div className="row"><PanelToggle id="site" label="站点信息与模拟设置" /><div className="page-title">站点与物理</div><HelpLink chapter="02-water-column" title="一维水柱物理（教程）" /></div>
+          <div className="row"><PanelToggle id="site" label="站点信息与模拟设置" /><div className="page-title">站点与物理</div><HelpLink chapter="02-water-column" title="一维水柱物理（学习库）" /></div>
+          <div className="page-hint" data-guide="site-hint">这片海的物理环境：天气、实测水温盐度剖面、水深，以及水柱怎么分层、算多少年。先看右侧的天气和实测剖面，了解这片海一年里怎么冷暖、是否分层。</div>
         </div>
         <div className="page-actions">
           <StatusBadge status={siteJob ? "building" : p.site_status} />
@@ -100,8 +101,18 @@ function SimSettings() {
   const total = s.mode === "repeat" ? (+s.years || 1) + (+s.spinup_years || 0) : (Math.min(s.period?.[1] ?? fy[1], fy[1]) - Math.max(s.period?.[0] ?? fy[0], fy[0]) + 1) + (+s.spinup_years || 0);
   const set = (k: string, v: any) => { setS({ ...s, [k]: v }); setDirty(true); };
   const save = async () => { await api.patch(`/projects/${p.id}`, { simulation: s }); setDirty(false); toast("模拟设置已保存（下次运行生效）", "ok"); refreshProject(); };
+  // every field says in one plain line what it does to the simulation
+  const HINT: Record<string, string> = {
+    years: "预热之后真正拿来分析、画图的年数。",
+    spinup_years: "开机的初始数字彼此不平衡，先空转这么多年再分析。鱼和底栖要 15–20 年才稳。",
+    nlev: "水柱从海面到海底切成多少层；默认约 1 米一层。",
+    dt: "每算一步前进多少秒；越小越稳但越慢。",
+    relax_ts_days: "单根水柱没有海流送热，用它把温盐轻轻拉回实测背景；天数越大拉得越轻。",
+    relax_nut_days: "同上，作用于营养盐；默认一年才轻扶一次，不干扰水华和耗氧。",
+  };
   const num = (k: string, label: string, unit?: string, opt?: any) => (
-    <><span className="label"><Term k={label.replace(/^(温盐|营养盐) ?/, "")}>{label}</Term></span><span className="control"><input className="input num" type="number" value={s[k] ?? ""} onChange={(e) => set(k, e.target.value === "" ? null : +e.target.value)} {...opt} /><span className="unit">{unit ?? ""}</span></span></>
+    <><span className="label"><Term k={label.replace(/^(温盐|营养盐) ?/, "")}>{label}</Term></span><span className="control"><input className="input num" type="number" value={s[k] ?? ""} onChange={(e) => set(k, e.target.value === "" ? null : +e.target.value)} {...opt} /><span className="unit">{unit ?? ""}</span></span>
+      {HINT[k] && <><span /><span className="hint" style={{ marginTop: -4 }}>{HINT[k]}</span></>}</>
   );
   return (
     <div style={{ borderTop: "1px solid var(--border)" }}>

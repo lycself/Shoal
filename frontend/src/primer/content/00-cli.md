@@ -1,7 +1,7 @@
 ---
 id: 00-cli
 title: 命令行与 AI 工具
-order: 1.5
+order: 21
 summary: 在自己电脑上用 shoal 命令行批量提交、等待和下载运行；让 Claude Code、Codex 等 AI 工具通过 MCP 操作你的计算账号。
 ---
 

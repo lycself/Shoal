@@ -317,6 +317,10 @@ def summary(run_dir: Path, run: dict) -> dict:
     return {"window": [_dates(ds)[0], _dates(ds)[-1]] if ds.sizes.get("time") else None, "rows": rows}
 
 
+# indicators whose sign carries meaning (uptake vs release): compared by difference, never by percent
+SIGNED_KEYS = {"co2", "ncp"}
+
+
 @locked
 def compare(runs: list[tuple[str, Path, dict]]) -> dict:
     """Summary table for several runs plus percentage change relative to the first."""
@@ -339,10 +343,15 @@ def compare(runs: list[tuple[str, Path, dict]]) -> dict:
             vals.append(r["value"] if r else None)
             units.append(unit_key(r["units"]) if r else None)
         base = vals[0]
+        same = [v is not None and base is not None and u == units[0] for v, u in zip(vals, units)]
+        # fluxes that can change sign (the air-sea CO2 flux, net community production) have no meaningful
+        # percent change: +0.36 -> -0.33 is "from uptake to outgassing", not "-192 %". They get a difference.
+        signed = k in SIGNED_KEYS
         # a change in percent only makes sense between values in the same units (e.g. not mmol N vs mg C)
-        pct = [None if (v is None or base in (None, 0) or u != units[0]) else round((v - base) / abs(base) * 100, 1)
-               for v, u in zip(vals, units)]
-        rows.append({"key": k, **meta[k], "values": vals, "pct": pct})
+        pct = [None if (signed or not ok or base == 0) else round((v - base) / abs(base) * 100, 1)
+               for v, ok in zip(vals, same)]
+        diff = [float(f"{v - base:.4g}") if ok else None for v, ok in zip(vals, same)]
+        rows.append({"key": k, **meta[k], "values": vals, "pct": pct, "diff": diff, "signed": signed})
     return {"labels": [l for l, _ in tables], "rows": rows}
 
 

@@ -6,7 +6,8 @@ import { varLabel, varName } from "../varnames";
 
 const MONTHS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12"];
 
-export function ValidateTab({ pid, run }: { pid: string; run: any }) {
+/** part: show only the spin-up check or only the comparison with observations (the question pages split them) */
+export function ValidateTab({ pid, run, part }: { pid: string; run: any; part?: "spinup" | "obs" }) {
   const dark = useApp((s) => s.dark);
   const setPage = useApp((s) => s.setPage);
   const v = useAsync(() => api.get(`/projects/${pid}/runs/${run.id}/validation`), [pid, run.id]);
@@ -14,9 +15,9 @@ export function ValidateTab({ pid, run }: { pid: string; run: any }) {
   const vd: any = v.data, sd: any = sp.data;
   return (
     <div className="split-scroll" style={{ padding: "14px 18px" }}>
-      <div className="row" style={{ marginBottom: 12 }}><Icon name="verified" style={{ color: "var(--accent)" }} /><b style={{ color: "var(--fg-strong)" }}>{run.label}</b><span className="soft small">只检查左侧勾选的第一个运行</span></div>
+      {!part && <div className="row" style={{ marginBottom: 12 }}><Icon name="verified" style={{ color: "var(--accent)" }} /><b style={{ color: "var(--fg-strong)" }}>{run.label}</b><span className="soft small">只检查左侧勾选的第一个运行</span></div>}
 
-      <div className="section">
+      {part !== "obs" && <div className="section">
         <div className="section-header"><Icon name="pulse" /><h3>稳态检查（预热是否足够）</h3></div>
         {sp.loading ? <Loading /> : sd && (
           <>
@@ -47,9 +48,9 @@ export function ValidateTab({ pid, run }: { pid: string; run: any }) {
             </div>
           </>
         )}
-      </div>
+      </div>}
 
-      <div className="section">
+      {part !== "spinup" && <div className="section">
         <div className="section-header"><Icon name="graph-scatter" /><h3>与 WOA23 气候态比较</h3></div>
         {v.loading ? <Loading /> : !vd?.available ? <Notice kind="plain">{vd?.reason ?? "无法验证"}</Notice> : (
           <>
@@ -79,7 +80,7 @@ export function ValidateTab({ pid, run }: { pid: string; run: any }) {
             <SeasonGrid vars={vd.vars} dark={dark} />
           </>
         )}
-      </div>
+      </div>}
     </div>
   );
 }

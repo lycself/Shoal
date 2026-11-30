@@ -36,7 +36,8 @@ export default function ShelfPage() {
       <Split header={
       <div className="page-header">
         <div>
-          <div className="row"><PanelToggle id="shelf" label="研究列表" /><div className="page-title">三维陆架</div><span className="badge">水柱集合</span><HelpLink chapter="11-shelf-3d" title="从水柱到陆架（教程）" /></div>
+          <div className="row"><PanelToggle id="shelf" label="研究列表" /><div className="page-title">三维陆架</div><span className="badge">水柱集合</span><HelpLink chapter="11-shelf-3d" title="从水柱到陆架（学习库）" /></div>
+          <div className="page-hint">把成百上千根水柱铺满一片陆架，各自独立算到稳态，看空间分布和不同水深带的差异（水柱之间暂无水平海流交换）。</div>
         </div>
         <div className="page-actions"><Btn icon="add" onClick={() => setPlanning(true)}>新建研究</Btn></div>
       </div>

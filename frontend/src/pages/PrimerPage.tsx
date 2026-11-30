@@ -17,8 +17,9 @@ const PARTS: [string, (o: number) => boolean][] = [
   ["开始", (o) => o < 2],
   ["基础概念：海水与浮游生物", (o) => o >= 2 && o <= 5],
   ["低营养级与鱼", (o) => o >= 6 && o <= 9],
-  ["研究问题", (o) => o >= 10 && o <= 12],
-  ["拓展", (o) => o >= 13],
+  ["研究问题背后的原理", (o) => o >= 10 && o <= 12],
+  ["拓展", (o) => o >= 13 && o < 20],
+  ["附录：安装与工具", (o) => o >= 20],
 ];
 
 // below these page widths the panels float over the article (drawers) instead of taking room from it
@@ -104,7 +105,7 @@ export default function PrimerPage() {
                 <div className="learn-part">{name}</div>
                 {CHAPTERS.filter((c) => f(c.order)).map((c) => (
                   <button key={c.id} className={`learn-item ${c.id === id ? "active" : ""}`} onClick={() => open(c.id)} title={c.summary} tabIndex={navOpen ? 0 : -1}>
-                    <span className="mono soft" style={{ width: 18, fontSize: 11 }}>{String(c.order).padStart(2, "0")}</span>
+                    <span className="mono soft" style={{ width: 18, fontSize: 11 }}>{c.order >= 20 ? "" : String(c.order).padStart(2, "0")}</span>
                     <span className="ellipsis">{c.title}</span>
                   </button>
                 ))}
@@ -134,7 +135,7 @@ export default function PrimerPage() {
         ) : (
           <article className="learn-article">
             <header className="learn-head">
-              <div className="learn-kicker">第 {cur.order} 章 · {part}</div>
+              <div className="learn-kicker">{cur.order >= 20 ? "附录" : `第 ${cur.order} 章`} · {part}</div>
               <h1 className="page-title" style={{ fontSize: 24 }}>{cur.title}</h1>
               <div className="row" style={{ marginTop: 8 }}>
                 {cur.summary && <span className="soft small ellipsis">{cur.summary}</span>}

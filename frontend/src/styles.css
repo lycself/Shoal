@@ -824,3 +824,17 @@ textarea.input { height: auto; padding: 7px 9px; resize: vertical; line-height: 
 .auth-foot { text-align: center; margin-top: 6px; }
 .status-item.warn { color: var(--warn); font-weight: 600; }
 .statusbar.running .status-item.warn { color: inherit; text-decoration: underline; }
+
+/* ---------------------------------------------------------------- example chips, phase maps */
+.chip { height: 24px; padding: 0 10px; border-radius: 12px; border: 1px solid var(--border); background: none; color: var(--fg); font-size: 12px; cursor: pointer; }
+.chip:hover { border-color: var(--accent-line); color: var(--accent); }
+.chip.on { background: var(--accent-soft); color: var(--accent); border-color: transparent; }
+.q-cap { color: var(--fg-muted); font-size: 12.5px; margin: 0 0 6px; line-height: 1.6; }
+/* ---------------------------------------------------------------- guided lessons */
+.guide-ring { position: fixed; z-index: 900; pointer-events: none; border-radius: 8px; box-shadow: 0 0 0 2px var(--accent), 0 0 0 9999px rgba(0, 0, 0, .28); transition: all .25s ease; }
+.guide-card { position: fixed; z-index: 901; width: 340px; background: var(--bg); color: var(--fg); border: 1px solid var(--border-strong); border-radius: 10px; box-shadow: var(--shadow-pop); padding: 14px 16px 12px; font-size: 13px; line-height: 1.7; transition: top .25s ease, left .25s ease; }
+.guide-card .g-kicker { font-size: 11px; color: var(--fg-soft); letter-spacing: .04em; margin-bottom: 2px; }
+.guide-card .g-title { font-weight: 600; color: var(--fg-strong); margin-bottom: 4px; }
+.guide-card .g-actions { display: flex; align-items: center; gap: 8px; margin-top: 10px; }
+.guide-card .g-wait { font-size: 12px; color: var(--accent); }
+.step-why { color: var(--fg); font-size: 12.5px; margin-top: 3px; line-height: 1.6; }

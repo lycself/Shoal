@@ -4,6 +4,9 @@ import { ask } from "./dialog";
 
 export type Page = "home" | "site" | "foodweb" | "experiments" | "results" | "shelf" | "primer" | "settings" | "admin";
 
+/** An in-app guided lesson: which lesson and which step the learner is on. */
+export interface GuideState { lesson: string; step: number }
+
 export interface Job {
   id: string;
   kind: "run" | "site" | "shelf";
@@ -58,6 +61,8 @@ interface AppState {
   setDirty: (key: string, what: string | null) => void;
   confirmLeave: () => Promise<boolean>;
   chapter: string | null;
+  guide: GuideState | null;
+  setGuide: (g: GuideState | null) => void;
   projects: Project[];
   projectId: string | null;
   project: Project | null;
@@ -121,6 +126,8 @@ export const useApp = create<AppState>((set, get) => ({
   me: null,
   page: (lsGet("e2e.page", "home") as Page) || "home",
   chapter: lsGet("e2e.chapter", "") || null,
+  guide: null,
+  setGuide: (g) => set({ guide: g }),
   dirty: {},
   setDirty: (key, what) => { const d = { ...get().dirty }; if (what) d[key] = what; else delete d[key]; set({ dirty: d }); },
   confirmLeave: async () => {

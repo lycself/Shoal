@@ -397,11 +397,13 @@ export function CompareReading({ t, runs }: { t: any; runs: any[] }) {
   const A = runs[0], B = runs[last];
   const rows = t.rows.filter((r: any) => !["sst", "sbt"].includes(r.key));
   const chg: Record<string, number | null> = Object.fromEntries(rows.map((r: any) => [r.key, r.pct[last]]));
-  const signed = (r: any) => r.key === "co2" || (finite(r.values[0]) && finite(r.values[last]) && r.values[0] * r.values[last] < 0);
+  const signed = (r: any) => r.signed || r.key === "co2" || (finite(r.values[0]) && finite(r.values[last]) && r.values[0] * r.values[last] < 0);
   const big = rows.filter((r: any) => finite(r.pct[last]) && !signed(r) && Math.abs(r.pct[last]) >= 3).sort((x: any, y: any) => Math.abs(y.pct[last]) - Math.abs(x.pct[last]));
   const small = rows.filter((r: any) => finite(r.pct[last]) && !signed(r) && Math.abs(r.pct[last]) < 3 && !r.label.startsWith("  "));
   const newIn = [...new Set(rows.filter((r: any) => r.values[0] == null && finite(r.values[last]) && !r.label.startsWith("  ")).map((r: any) => r.label.trim().replace(/\s*(生物量|湿重|生产|渔获量)$/, "")))];
-  const collapse = rows.filter((r: any) => finite(r.pct[last]) && r.pct[last] <= -90);
+  // only standing stocks can be "eaten out"; fluxes (production, CO2) are not stocks
+  const STOCK = /^(phyto|zoo|chl|F\d_c|F\d_ww|MB_c|fish_)/;
+  const collapse = rows.filter((r: any) => STOCK.test(r.key) && !r.signed && finite(r.pct[last]) && r.pct[last] <= -90);
   const pairKey = pairKeyOf({ spec: A.spec }, { spec: B.spec });
   const kA = configKind({ spec: A.spec }), kB = configKind({ spec: B.spec });
   const facts: ReactNode[] = [];
@@ -429,7 +431,7 @@ export function CompareReading({ t, runs }: { t: any; runs: any[] }) {
     <div className="reading reading-cols">
       <h4>这组对比说明了什么</h4>
       <ul>{facts.map((f, i) => <li key={i}>{f}</li>)}</ul>
-      {collapse.length > 0 && <p className="reading-warn">{collapse.map((r: any) => r.label.trim()).join("、")} 降幅超过 90%，接近耗竭。真实海域极少出现此类情况，通常表明高营养级捕食参数在当前宿主下偏强，或该类群缺少半饱和/低密度保护机制。建议通过“参数扫描”检查捕食率参数，或与文献结果核对。</p>}
+      {collapse.length > 0 && <p className="reading-warn">{collapse.map((r: any) => r.label.trim()).join("、")} 比基准减少了 90% 以上，几乎被吃光。这可能是真实结果：双向耦合里鱼会实打实地吃掉饵料，北海的对照实验里中型浮游动物也会降到原来的几十分之一。也可能是捕食参数在当前模型和海区偏强。判断方法：和文献里同类实验的幅度对照，或者用“参数扫描”看结果对捕食率是否敏感。</p>}
       {why.length > 0 && <><h4>为什么</h4>{why.map((x, i) => <p key={i}>{x}</p>)}</>}
       <h4>怎么读</h4>
       <p>表中所有指标均为分析时段的年均值；浮游生物与鱼类为整根水柱的深度积分。百分比变化 = (比较 − 基准) / 基准。左侧第一个勾选的运行作为基准（例如先勾选“仅低营养级”，再勾选耦合鱼类的运行，即可评估高营养级反馈）。</p>
@@ -438,3 +440,15 @@ export function CompareReading({ t, runs }: { t: any; runs: any[] }) {
   );
 }
 export { infoKey, METRIC_INFO };
+
+/** A sign-carrying flux (air–sea CO₂, + = ocean uptake) compared in words and by difference, never in percent. */
+export function signedText(key: string, a: number | null | undefined, b: number | null | undefined): string {
+  if (!finite(a) || !finite(b)) return "";
+  const d = (b as number) - (a as number);
+  const ds = `${d > 0 ? "+" : ""}${fmt(d)}`;
+  if (key === "co2") {
+    const word = (v: number) => (Math.abs(v) < 1e-9 ? "收支平衡" : v > 0 ? "吸碳" : "排碳");
+    return (a as number) * (b as number) < 0 ? `由${word(a as number)}变为${word(b as number)}（差 ${ds}）` : `${word(b as number)}${Math.abs(b as number) > Math.abs(a as number) ? "增强" : "减弱"}（差 ${ds}）`;
+  }
+  return `差 ${ds}`;
+}
