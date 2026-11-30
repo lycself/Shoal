@@ -4,9 +4,9 @@ import { Btn, Check, Loading, Logo, Notice } from "../components/ui";
 import { useApp } from "../store";
 
 const SCOPE_TEXT: Record<string, [string, string]> = {
-  read: ["读取", "查看你的项目、配置、运行状态和结果摘要，下载结果文件"],
-  run: ["提交运行", "提交和取消运行、新建配置（另存为新的）、参数扫描；会占用你的算力份额和磁盘配额"],
-  write: ["修改删除", "直接修改已有配置、删除运行和项目（删除都进回收站，可以恢复）"],
+  read: ["读取", "查看你的项目、配置、运行、结果图表数据、陆架研究和回收站，下载结果文件"],
+  run: ["新建和运行", "新建项目、构建站点、上传 GOTM 设置、新建配置和实验、参数扫描、提交和取消运行、陆架研究；会占用你的算力份额和磁盘配额"],
+  write: ["修改删除", "修改已有的项目、站点、配置、实验和偏好设置，批准提案，删除运行、配置、实验和项目（进回收站，可恢复），清空回收站（不可恢复）"],
 };
 
 /** OAuth consent: the shoal CLI or an AI tool (MCP) asks to use the signed-in account. */
@@ -19,8 +19,8 @@ export default function ConsentPage({ requestId }: { requestId: string }) {
   useEffect(() => {
     api.get(`/oauth/requests/${requestId}`).then((r) => {
       setInfo(r);
-      // write is never pre-selected, even when the client asks for it
-      setScopes(r.scopes.map((s: string) => s.replace("shoal:", "")).filter((s: string) => s !== "write"));
+      // everything the client asks for starts ticked: an AI tool acts with the account's full access unless unticked
+      setScopes(r.scopes.map((s: string) => s.replace("shoal:", "")));
     }).catch((e) => setErr(e.message));
   }, [requestId]);
   const decide = async (approve: boolean) => {
@@ -55,7 +55,7 @@ export default function ConsentPage({ requestId }: { requestId: string }) {
               );
             })}
           </div>
-          <div className="hint">只批准你自己发起的请求。授权可以随时在“账号 → 命令行与 AI 工具”里吊销。</div>
+          <div className="hint">账号密码、邮箱、登录会话、访问令牌和 AI 密钥不在授权范围内，只能在网页上改。只批准你自己发起的请求。授权可以随时在“账号 → 命令行与 AI 工具”里吊销。</div>
           <Btn variant="primary" disabled={busy} onClick={() => decide(true)}>授权</Btn>
           <Btn disabled={busy} onClick={() => decide(false)}>拒绝</Btn>
         </>}

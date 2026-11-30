@@ -510,7 +510,7 @@ S 最多 22，逐个分配的计算量可以忽略。
 6. **站点页**：服务器模式下，"导入 GOTM 目录"改成上传 zip。
 7. **自动更新提示**（`AppUpdate.tsx`）：服务器模式下隐藏。
 8. 新增**管理员页面**，就是 §9 的三页。
-9. 新增 **OAuth 授权确认页**：命令行或 AI 工具申请访问时，在这里显示客户端名称、回调地址的主机名、申请的权限（write 默认不勾选），由用户批准或拒绝（见 §12.2）。
+9. 新增 **OAuth 授权确认页**：命令行或 AI 工具申请访问时，在这里显示客户端名称、回调地址的主机名、申请的权限（默认全部勾选，用户可以去掉），由用户批准或拒绝（见 §12.2）。
 10. **账号设置里新增"授权管理"**：列出已授权的客户端（例如「MCP · Claude Code」「shoal-cli · MacBook」），显示权限、最后使用时间和调用记录，可以吊销；也可以在这里生成手动令牌。
 11. **提案**：内置助手和 MCP 生成的配置修改提案，在同一个地方列出和批准。
 12. 新增**"命令行与 AI 工具"使用说明页**（见 §12.7）。
@@ -618,11 +618,11 @@ Socriva 的实现在 `XMU_AI_Course/apps/api/app/modules/mcp/`（`oauth.py`、`r
 
 | 权限 | 能做什么 |
 | --- | --- |
-| `shoal:read` | 只读：项目、配置、运行、结果摘要、用量 |
-| `shoal:run` | 提交和取消运行；新建配置（只能另存为新配置）；参数扫描；下载结果 |
-| `shoal:write` | 修改或删除已有的配置、运行、项目（删除都进回收站） |
+| `shoal:read` | 只读：项目、配置、运行、结果图表数据、陆架研究、回收站、用量；下载结果 |
+| `shoal:run` | 新建：项目、站点构建、上传 GOTM 设置、配置、实验、参数扫描、陆架研究；提交和取消运行 |
+| `shoal:write` | 修改或删除已有的项目、站点、配置、实验、运行标签、偏好设置；批准提案；回收站恢复和清空 |
 
-- 命令行和 MCP 默认都申请 `read` + `run`。需要 `write` 时要显式申请：`shoal login --scopes read,run,write`。确认页上 `write` 默认不勾选。
+- **MCP 等同于用户登录网页后的全部操作**（2026-12-01 决定），只有管理账号本身的事不给：密码、邮箱、登录会话、访问令牌和授权、AI 助手的密钥和服务地址，以及管理员控制台。客户端不指定权限时默认申请全部三级；确认页上客户端申请的权限默认全部勾选，用户可以去掉。命令行仍默认申请 `read` + `run`，需要时 `shoal login --scopes read,run,write`。
 - **什么时候作废授权**：
   - 账号被停用、或管理员重置了密码：吊销该用户的全部授权；
   - 用户自己改密码：保留授权，在授权管理里可以看到。
@@ -638,7 +638,7 @@ Socriva 的实现在 `XMU_AI_Course/apps/api/app/modules/mcp/`（`oauth.py`、`r
 | 客户端 | 做法 |
 | --- | --- |
 | Claude Code | `claude mcp add --transport http shoal https://<服务器>/api/v1/mcp`，然后在 Claude Code 里执行 `/mcp` → 选择 shoal → Authenticate |
-| Codex | `codex mcp add shoal --url https://<服务器>/api/v1/mcp`，然后执行 `codex mcp login shoal --scopes shoal:read,shoal:run` |
+| Codex | `codex mcp add shoal --url https://<服务器>/api/v1/mcp`，然后执行 `codex mcp login shoal --scopes shoal:read,shoal:run,shoal:write` |
 | Claude Desktop / claude.ai | 设置 → 连接器 → 添加自定义连接器 → 填写地址 → 授权 |
 | 桌面版本机 | `claude mcp add --transport http shoal http://localhost:8765/api/v1/mcp`，免认证 |
 
@@ -646,12 +646,14 @@ Socriva 的实现在 `XMU_AI_Course/apps/api/app/modules/mcp/`（`oauth.py`、`r
 
 | 权限 | 工具 |
 | --- | --- |
-| `read` | `whoami`（身份、配额、并行上限、排队情况）、`list_projects`、`get_project`、`get_config`、`host_info`（文献默认参数）、`list_runs`、`run_status`、`run_log`（gotm.log 末尾若干行）、`list_output_variables`、`variable_stats`、`compare_runs`、`primer_search`、`wait_runs`、`download_run`（下载是只读操作） |
-| `run` | `create_config`（只能另存为新配置）、`run_configs`、`create_scan`、`cancel_runs` |
-| `write` | `update_config`、`delete_runs`、`delete_project`（都进回收站） |
+| `read` | `whoami`、`list_projects`、`get_project`、`get_config`、`host_info`、`list_templates`、`system_info`、`point_depth`、`preview_fabm_yaml`、`foodweb_graph`、`site_forcing`、`list_runs`、`get_run`、`run_status`、`run_log`、`run_file`、`list_output_variables`、`variable_stats`、`compare_runs`、`result_summary`、`result_timeseries`、`result_annual_cycle`、`result_profiles`、`result_hovmoller`、`result_difference`、`result_size_spectrum`、`result_foodweb`、`run_validation`、`run_spinup`、`list_jobs`、`shelf_region_boxes`、`list_shelf_studies`、`get_shelf_study`、`shelf_results`、`shelf_region_stats`、`list_trash`、`list_proposals`、`get_settings`、`primer_search`、`wait_runs`、`download_run` |
+| `run` | `create_project`、`build_site`、`create_upload_link`、`create_config`、`save_experiment`（新建）、`add_designs`、`create_scan`、`create_scan2d`、`run_configs`、`run_experiment`、`cancel_runs`、`cancel_job`、`shelf_plan`、`create_shelf_study`、`start_shelf_study`、`propose_config_change` |
+| `write` | `update_project`、`update_config`、`replace_config`、`delete_config`、`save_experiment`（修改）、`delete_experiment`、`update_run`、`delete_runs`、`delete_project`、`delete_shelf_study`、`restore_trash`、`empty_trash`（需 `confirm=true`）、`decide_proposal`、`update_settings`（不含密钥和服务地址）、`update_profile` |
 
+- 新工具在 `backend/shoal/ops_web.py`，每个都调用它对应的网页接口函数（`shoal.server`），配额检查、重计算限流、回收站的行为与网页完全一致。内置 AI 助手的工具不变。
 - **工具的规则**：
-  - 返回给 AI 的只有摘要（月均值、极值、相对差异），不返回完整的时间序列。每次返回控制在大约 4k token 以内。
+  - 返回给 AI 的是摘要或抽稀后的数据：序列等间隔抽稀到 `max_points`（默认 120；Hovmöller 和差值图默认 30×30），并注明已抽稀；`run_file` 和 `shelf_results` 分页。每次返回控制在大约 4k token 以内，完整数据用 `download_run`。
+  - `create_upload_link` 返回一个**有效期 10 分钟、只能用一次的签名上传链接**（`POST /api/v1/ul/<签名>`，请求体是 zip），AI 用 curl 把本地 GOTM 设置上传到用户的 imports/，再把返回的 path 设为项目站点。
   - `download_run` 返回一个**有效期 10 分钟的签名下载链接**（见 §12.4），可以只取部分变量和时段。AI 用自己的工具（比如 curl）下载到用户本地。
   - `wait_runs` 有一个 `max_seconds` 参数，默认 60 秒、最长 300 秒；同时等待的请求最多 8 个，避免占满网页服务的工作线程。到时间就返回当前进度和预计剩余时间，AI 可以再次调用接着等。在这台旧 CPU 上，一次运行可能要十几分钟。
   - **没有 `write` 权限时修改配置**，会生成一个**提案**，用户在网页上批准后才生效。提案按用户持久化保存（见 §6.4）。

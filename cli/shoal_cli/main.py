@@ -392,7 +392,7 @@ Claude Code
 
 Codex
   codex mcp add shoal --url {url}
-  codex mcp login shoal --scopes shoal:read,shoal:run
+  codex mcp login shoal --scopes shoal:read,shoal:run,shoal:write
 
 Claude Desktop / claude.ai
   设置 → 连接器 → 添加自定义连接器，填上面的地址，按提示授权

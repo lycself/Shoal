@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import json
 
-from fastapi import APIRouter, Request, Response
+from fastapi import APIRouter, HTTPException, Request, Response
 from fastapi.responses import JSONResponse
 from starlette.concurrency import run_in_threadpool
 
@@ -22,12 +22,15 @@ PROTOCOLS = ("2025-06-18", "2025-03-26", "2024-11-05")
 MAX_TEXT = 16000  # ≈ 4k tokens: tool results are summaries for a language model
 
 INSTRUCTIONS = """Shoal 是浅海端到端生态模拟工作台（GOTM 水柱物理 + FABM 生态模块：ERSEM / ECOSMO / ERGOM 低营养级，E2E 功能群或 MIZER 粒径谱鱼类）。
-你通过这个连接操作用户自己的计算账号：
-- 先用 list_projects / get_project 了解项目、配置和运行；whoami 查看配额和排队情况。
-- run_configs 或 create_scan（start=true）提交运行。服务器 CPU 较慢，一次运行可能要几分钟到十几分钟：用 wait_runs 等待（到时间会返回进度，可以再次调用）。
-- compare_runs / variable_stats 给出结果摘要；需要原始数据时用 download_run 生成下载链接，再用 curl 下载到本地分析。
-- 修改已有配置需要 write 权限；没有时用 propose_config_change 生成提案，由用户在网页上批准。
-- 删除都进回收站。回答用中文，引用数值时说明来自哪个运行和时间段。"""
+你通过这个连接操作用户自己的计算账号，能做用户登录网页后能做的一切（账号密码、邮箱、令牌和 AI 密钥除外）：
+- 了解现状：whoami（配额、排队）、list_projects / get_project / get_config、list_jobs、list_trash。
+- 新建：list_templates 看可选的实验设计、宿主和站点预设，create_project 建项目（默认自动构建站点）；本地 GOTM 设置用 create_upload_link 上传 zip。
+- 配置与实验：create_config / update_config / replace_config，save_experiment，add_designs，create_scan / create_scan2d。
+- 运行：run_configs 或 run_experiment 提交；服务器 CPU 较慢，一次运行几分钟到十几分钟，用 wait_runs 等待（到时间返回进度，可再次调用）。
+- 结果：result_summary、compare_runs、variable_stats、result_timeseries / annual_cycle / profiles / hovmoller / difference、run_validation、run_spinup；长序列会抽稀，原始数据用 download_run 生成链接再 curl 下载。
+- 陆架研究：shelf_plan 估算 → create_shelf_study → start_shelf_study → shelf_results / shelf_region_stats。
+- 删除默认进回收站（restore_trash 可恢复）；empty_trash 和 delete_shelf_study 不能恢复，只在用户明确要求时调用。
+- 回答用中文，引用数值时说明来自哪个运行和时间段。"""
 
 
 def _err(rid, code: int, msg: str, status: int = 200) -> JSONResponse:
@@ -83,6 +86,9 @@ def handle(payload: dict):
             if isinstance(out, dict):
                 result["structuredContent"] = out
             status = "ok"
+        except HTTPException as e:  # tools that reuse a web route get its 4xx answers
+            result = {"isError": True, "content": _text(str(e.detail))}
+            status = "error"
         except (ValueError, KeyError, PermissionError, RuntimeError, FileNotFoundError) as e:
             result = {"isError": True, "content": _text(str(e).strip("'\""))}
             status = "error"

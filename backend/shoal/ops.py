@@ -296,24 +296,35 @@ def propose_config_change(project_id: str, config_id: str, spec_patch: dict, rea
     return {"proposal_id": prop["id"], "status": prop["status"], "note": "已应用" if auto else "已提交给用户，在网页上批准后生效"}
 
 
-@tool("create_config", "基于已有配置另存为一个新配置（不修改原配置）", scope="run", assistant=False, properties={
-    "project_id": PID, "base_config_id": S, "name": S, "spec_patch": {"type": "object"}, "description": S},
-    required=("project_id", "base_config_id", "name"))
-def create_config(project_id: str, base_config_id: str, name: str, spec_patch: dict | None = None, description: str = "") -> dict:
-    base = projects.get_config(project_id, base_config_id)
-    spec = builder.normalize_spec(_deep_merge(base["spec"], spec_patch or {}))
-    c = projects.save_config(project_id, {"name": name, "description": description or f"基于 {base['name']}",
-                                          "spec": spec, "origin": f"命令行 / AI 工具（基于 {base['name']}）"})
+@tool("create_config", "新建生态配置：基于已有配置（base_config_id）加 spec_patch 另存，或直接给完整 spec（不修改原配置）",
+      scope="run", assistant=False, properties={
+          "project_id": PID, "name": S, "base_config_id": S, "spec_patch": {"type": "object"},
+          "spec": {"type": "object", "description": "完整 spec（get_config 返回的格式）；给了就不需要 base_config_id"}, "description": S},
+      required=("project_id", "name"))
+def create_config(project_id: str, name: str, base_config_id: str = "", spec_patch: dict | None = None,
+                  spec: dict | None = None, description: str = "") -> dict:
+    if spec is None:
+        if not base_config_id:
+            raise ValueError("请给出 base_config_id，或完整 spec")
+        base = projects.get_config(project_id, base_config_id)
+        spec, origin = base["spec"], f"命令行 / AI 工具（基于 {base['name']}）"
+        description = description or f"基于 {base['name']}"
+    else:
+        origin = "命令行 / AI 工具"
+    spec = builder.normalize_spec(_deep_merge(spec, spec_patch or {}))
+    c = projects.save_config(project_id, {"name": name, "description": description, "spec": spec, "origin": origin})
     events.emit("configs", {"project": project_id})
     return {"config_id": c["id"], "name": c["name"]}
 
 
-@tool("run_configs", "用项目的站点与模拟设置运行若干配置（每个配置一次 GOTM 运行）", scope="run",
-      properties={"project_id": PID, "config_ids": {"type": "array", "items": S}}, required=("project_id", "config_ids"))
-def run_configs(project_id: str, config_ids: list[str]) -> list:
+@tool("run_configs", "用项目的站点与模拟设置运行若干配置（每个配置一次 GOTM 运行）；simulation 可临时覆盖模拟设置", scope="run",
+      properties={"project_id": PID, "config_ids": {"type": "array", "items": S},
+                  "simulation": {"type": "object", "description": "只对这次运行生效的模拟设置，如 {\"spinup_years\": 10}"}},
+      required=("project_id", "config_ids"))
+def run_configs(project_id: str, config_ids: list[str], simulation: dict | None = None) -> list:
     from .runner import get_runner
 
-    runs = get_runner().start_runs(project_id, [{"config_id": c} for c in config_ids])
+    runs = get_runner().start_runs(project_id, [{"config_id": c} for c in config_ids], None, simulation)
     return [{"run_id": r["id"], "label": r["label"], "status": r["status"]} for r in runs]
 
 
@@ -475,3 +486,6 @@ def apply_proposal(prop_id: str, reject: bool = False) -> dict:
     events.emit("configs", {"project": pid})
     return get_proposal(prop_id)
 
+
+# every other operation of the web app (registered on import)
+from . import ops_web  # noqa: E402,F401

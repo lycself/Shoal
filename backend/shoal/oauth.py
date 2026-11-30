@@ -29,7 +29,7 @@ from .auth.ratelimit import hit
 from .context import User, current_user_or_none, server_mode
 
 SCOPES = ("shoal:read", "shoal:run", "shoal:write")
-DEFAULT_SCOPES = ("shoal:read", "shoal:run")
+DEFAULT_SCOPES = SCOPES  # an AI tool acts with its owner's full access unless the owner unticks some
 ACCESS_MIN = 60
 REFRESH_DAYS = 30
 CLI_CLIENT_ID = "shoal-cli"

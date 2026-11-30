@@ -14,6 +14,7 @@ import json
 import os
 import re
 import secrets
+import threading
 import time
 from pathlib import Path
 
@@ -105,8 +106,9 @@ def get_config(pid: str, cid: str) -> dict:
 def create_config(pid: str, data: dict = Body(...)) -> dict:
     need("run")
     _call("POST /projects/{pid}/configs", {"pid": pid, "base": data.get("base"), "name": data.get("name")})
-    return ops.create_config(pid, data.get("base") or data.get("base_config_id", ""), data.get("name", ""),
-                             data.get("patch") or data.get("spec_patch") or {}, data.get("description", ""))
+    return ops.create_config(pid, data.get("name", ""), base_config_id=data.get("base") or data.get("base_config_id", ""),
+                             spec_patch=data.get("patch") or data.get("spec_patch") or {}, spec=data.get("spec"),
+                             description=data.get("description", ""))
 
 
 @router.patch("/projects/{pid}/configs/{cid}")
@@ -300,18 +302,14 @@ def _secret() -> bytes:
     return f.read_bytes()
 
 
-def signed_download(pid: str, rid: str, vars_: list[str], time_spec: str, ttl: int = 600) -> dict:
-    payload = {"u": current_user().id, "p": pid, "r": rid, "v": vars_, "t": time_spec, "e": int(time.time()) + ttl}
+def _sign(payload: dict) -> str:
     body = base64.urlsafe_b64encode(json.dumps(payload, separators=(",", ":")).encode()).rstrip(b"=").decode()
     sig = base64.urlsafe_b64encode(hmac.new(_secret(), body.encode(), hashlib.sha256).digest()[:24]).rstrip(b"=").decode()
-    base = oauth.base_url()
-    _parse_time(time_spec)  # reject a bad window now, not when the link is opened
-    return {"url": f"{base}/api/v1/dl/{body}.{sig}", "expires_in_s": ttl,
-            "how": f"curl -fL -o {rid}.nc '<url>'（链接 {ttl // 60} 分钟内有效）"}
+    return f"{body}.{sig}"
 
 
-@router.get("/dl/{token}")
-def signed(token: str):
+def _verify(token: str, kind: str) -> dict:
+    """The payload of a signed link of this kind ("dl" download, "ul" upload), or an HTTP error."""
     try:
         body, sig = token.split(".", 1)
         want = base64.urlsafe_b64encode(hmac.new(_secret(), body.encode(), hashlib.sha256).digest()[:24]).rstrip(b"=").decode()
@@ -320,8 +318,23 @@ def signed(token: str):
         p = json.loads(base64.urlsafe_b64decode(body + "=" * (-len(body) % 4)))
     except (ValueError, json.JSONDecodeError):
         raise HTTPException(404, "链接无效") from None
+    if p.get("k", "dl") != kind:  # a download link is not an upload link, and the other way round
+        raise HTTPException(404, "链接无效")
     if p["e"] < time.time():
         raise HTTPException(410, "链接已过期，请重新生成")
+    return p
+
+
+def signed_download(pid: str, rid: str, vars_: list[str], time_spec: str, ttl: int = 600) -> dict:
+    payload = {"u": current_user().id, "p": pid, "r": rid, "v": vars_, "t": time_spec, "e": int(time.time()) + ttl}
+    _parse_time(time_spec)  # reject a bad window now, not when the link is opened
+    return {"url": f"{oauth.base_url()}/api/v1/dl/{_sign(payload)}", "expires_in_s": ttl,
+            "how": f"curl -fL -o {rid}.nc '<url>'（链接 {ttl // 60} 分钟内有效）"}
+
+
+@router.get("/dl/{token}")
+def signed(token: str):
+    p = _verify(token, "dl")
     from .runner import _owner_for
 
     owner = _owner_for(p["u"])
@@ -330,6 +343,51 @@ def signed(token: str):
     with as_user(owner):
         f, name = _subset_file(p["p"], p["r"], p.get("v") or [], p.get("t") or "")
     return FileResponse(f, filename=name, media_type="application/x-netcdf")
+
+
+# signed upload links: an MCP client uploads a zipped GOTM set-up with curl (it cannot send our token)
+_USED_UPLOADS: dict[str, float] = {}
+_USED_LOCK = threading.Lock()
+
+
+def signed_upload(name: str = "", ttl: int = 600) -> dict:
+    from . import imports
+
+    payload = {"k": "ul", "u": current_user().id, "n": secrets.token_hex(8), "f": (name or "")[:120], "e": int(time.time()) + ttl}
+    return {"url": f"{oauth.base_url()}/api/v1/ul/{_sign(payload)}", "expires_in_s": ttl, "max_mb": imports.MAX_UPLOAD // 2**20,
+            "how": "把包含 gotm.yaml 的目录打成 zip，然后 curl -fsS -X POST -H 'Content-Type: application/zip' "
+                   "--data-binary @setup.zip '<url>'；返回的 path 填进站点 {\"kind\": \"imported\", \"path\": …}"
+                   f"（链接 {ttl // 60} 分钟内有效，只能用一次）"}
+
+
+@router.post("/ul/{token}")
+async def signed_upload_receive(token: str, request: Request) -> dict:
+    p = _verify(token, "ul")
+    now = time.time()
+    with _USED_LOCK:
+        for k, exp in list(_USED_UPLOADS.items()):
+            if exp < now:
+                del _USED_UPLOADS[k]
+        if p["n"] in _USED_UPLOADS:
+            raise HTTPException(410, "这个上传链接已经用过了，请重新生成")
+        _USED_UPLOADS[p["n"]] = p["e"]
+    from . import imports
+    from .auth.ratelimit import hit
+    from .runner import _owner_for
+
+    owner = _owner_for(p["u"])
+    if owner is None:
+        raise HTTPException(404, "链接无效")
+    with as_user(owner):
+        hit("upload", owner.id, 10)
+        try:
+            size = int(request.headers.get("content-length") or 0)
+        except ValueError:
+            size = 0
+        storage.check_room(min(size, imports.MAX_UPLOAD), "上传")
+        result = await imports.receive_zip(request, p.get("f") or "")
+        storage.after_run(owner.id)
+    return {**result, "site": {"kind": "imported", "path": result["path"], "name": result["name"]}}
 
 
 # ------------------------------------------------------------------ install scripts (served by the server itself)
