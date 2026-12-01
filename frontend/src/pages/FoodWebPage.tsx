@@ -10,6 +10,16 @@ const HTL_NAMES: Record<string, string> = { MB: "大型底栖动物 MB", F1: "�
 const PREY_LABEL: Record<string, string> = { det: "碎屑", sed: "沉积有机物", dom: "溶解有机物", Pf: "鞭毛藻 / 小型浮游植物", Pd: "硅藻", Zs: "微型浮游动物", Zl: "中型浮游动物", MB: "大型底栖动物", F1: "鱼 1" };
 const HTL_ICON: Record<string, string> = { none: "circle-large-outline", e2e: "organization", mizer: "graph-scatter" };
 
+/** One line naming what a configuration contains. */
+function composition(spec: any): string {
+  const h = spec.htl, parts = [HOST_LABEL[spec.host], HTL_LABEL[h.kind]];
+  if (h.kind === "e2e") parts[1] += `（${(["macrobenthos", "fish1", "fish2"] as const).filter((k) => h.e2e?.[k]).map((k) => ({ macrobenthos: "大型底栖", fish1: "鱼 1", fish2: "鱼 2" }[k])).join("、") || "未选类群"}）`;
+  if (h.kind === "mizer") parts[1] += h.mizer?.feedback === false ? "（单向）" : "（双向）";
+  const zf = spec.ltl?.zoo_mortality_factor;
+  if (zf != null && zf !== 1) parts.push(`浮游动物死亡率 ×${zf}`);
+  return parts.join(" · ");
+}
+
 export default function FoodWebPage() {
   const { project } = useApp();
   const p = project!;
@@ -107,116 +117,122 @@ function ConfigEditor({ cfg, onSaved, onDeleted }: { cfg: any; onSaved: (c: any)
   };
   return (
     <>
-      <div className="toolbar">
-        <input className="input" style={{ width: 320, fontWeight: 600 }} value={c.name} onChange={(e) => { setC({ ...c, name: e.target.value }); setDirty(true); }} />
-        {dirty && <span className="badge warn">未保存</span>}
-        <div className="divider" />
-        <Btn variant="primary" size="sm" icon="save" disabled={!dirty} onClick={() => save()}>保存</Btn>
-        <Btn size="sm" icon="copy" onClick={() => save(true)}>另存为</Btn>
-        <Btn size="sm" icon="play" onClick={run}>运行</Btn>
-        <span className="grow" />
-        <span className="soft small">{HOST_LABEL[spec.host]} · {HTL_LABEL[spec.htl.kind]}</span>
-        <IconBtn icon="trash" title="删除配置" danger onClick={async () => {
-          const exps = await api.get<any[]>(`/projects/${p.id}/experiments`).catch(() => []);
-          const used = exps.filter((e: any) => e.items?.some((it: any) => it.config_id === c.id)).map((e: any) => `“${e.name}”`);
-          if (!(await ask(used.length ? `配置“${c.name}”被实验 ${used.join("、")} 使用。删除后这些实验里会少一项（已有运行结果保留）。确定删除吗？` : `删除配置“${c.name}”？已有运行结果保留。`, { danger: true, ok: "删除" }))) return;
-          try { await api.del(`/projects/${p.id}/configs/${c.id}`); setDirty(false); toast("已删除配置", "ok"); onDeleted(); } catch (e: any) { toast(`删除失败：${e.message}`, "bad"); }
-        }} />
-      </div>
+      <header className="cfg-head">
+        <div className="grow" style={{ minWidth: 0 }}>
+          <div className="cfg-name-row">
+            <input className="cfg-name" value={c.name} style={{ width: `calc(${[...c.name].reduce((w, ch) => w + (ch.charCodeAt(0) > 0x2e80 ? 1 : 0.62), 0).toFixed(1)}em + 20px)` }} aria-label="配置名称" title="点击修改名称" onChange={(e) => { setC({ ...c, name: e.target.value }); setDirty(true); }} />
+            {dirty && <span className="cfg-dirty">未保存</span>}
+          </div>
+          <div className="cfg-sub">{composition(spec)}{c.origin ? <span className="soft"> · {c.origin}</span> : null}</div>
+        </div>
+        <div className="cfg-actions">
+          <IconBtn icon="trash" title="删除配置" danger onClick={async () => {
+            const exps = await api.get<any[]>(`/projects/${p.id}/experiments`).catch(() => []);
+            const used = exps.filter((e: any) => e.items?.some((it: any) => it.config_id === c.id)).map((e: any) => `“${e.name}”`);
+            if (!(await ask(used.length ? `配置“${c.name}”被实验 ${used.join("、")} 使用。删除后这些实验里会少一项（已有运行结果保留）。确定删除吗？` : `删除配置“${c.name}”？已有运行结果保留。`, { danger: true, ok: "删除" }))) return;
+            try { await api.del(`/projects/${p.id}/configs/${c.id}`); setDirty(false); toast("已删除配置", "ok"); onDeleted(); } catch (e: any) { toast(`删除失败：${e.message}`, "bad"); }
+          }} />
+          <Btn icon="copy" onClick={() => save(true)} data-tip="把当前设置存成一个新配置，原配置不变；之后可以和原配置组成对照">另存为</Btn>
+          <Btn icon="play" onClick={run}>单独运行</Btn>
+          {dirty && <>
+            <Btn onClick={() => { setC(cfg); setDirty(false); }}>撤销</Btn>
+            <Btn variant="primary" icon="save" onClick={() => save()}>保存</Btn>
+          </>}
+        </div>
+      </header>
       <Tabs value={tab} onChange={setTab} tabs={[
         { id: "graph", label: "食物网", icon: "type-hierarchy" },
         { id: "comp", label: "组成", icon: "settings" },
         { id: "params", label: "高营养级参数", icon: "symbol-parameter" },
         { id: "yaml", label: "配置文件", icon: "file-code", tip: "模型实际读取的 fabm.yaml，由上面的设置自动生成" },
       ]} />
-      <div className="split-scroll" style={tab === "graph" ? { padding: 0 } : { padding: "18px 22px" }}>
+      <div className="split-scroll" style={tab === "graph" ? { padding: 0 } : { padding: "22px 28px 40px" }}>
         {tab === "graph" && (graph ? (
-          <div className="fw-fill">
-            <FoodWebGraph graph={graph} onSelect={setNodeSel} selected={nodeSel} />
-            {nodeSel && <NodeInfo graph={graph} id={nodeSel} />}
+          <div className="fw-split">
+            <div className="fw-fill"><FoodWebGraph graph={graph} onSelect={setNodeSel} selected={nodeSel} /></div>
+            <aside className="fw-read">
+              {nodeSel ? <NodeInfo graph={graph} id={nodeSel} onClose={() => setNodeSel(null)} /> : <GraphReading graph={graph} spec={spec} />}
+            </aside>
           </div>
         ) : <Loading />)}
         {tab === "comp" && (
-          <div style={{ maxWidth: 820 }}>
-            <div className="section">
-              <div className="form">
-                <span className="label">说明</span>
-                <span className="control"><textarea className="input" rows={2} value={c.description ?? ""} onChange={(e) => { setC({ ...c, description: e.target.value }); setDirty(true); }} /></span>
-                {c.origin && <><span className="label">来源</span><span className="control soft small">{c.origin}</span></>}
-                <span className="label">低营养级模型（<Term k="宿主" />）</span>
-                <span className="control">
-                  <Select value={spec.host} onChange={(v) => upd((s) => { s.host = v; if (v !== "ersem" && s.htl.kind === "mizer") s.htl.kind = "none"; })}>
-                    {hosts?.hosts?.map((h: any) => <option key={h.id} value={h.id}>{h.label}</option>)}
-                  </Select>
-                </span>
-                <span />
-                <span className="hint">{hostInfo?.description}（{hostInfo?.reference}）</span>
-                <span className="label">高营养级</span>
-                <span className="control">
-                  <Seg value={spec.htl.kind} onChange={(v: string) => upd((s) => { s.htl.kind = v; })} options={[["none", "无"], ["e2e", "E2E 功能群", "organization"], ...(hostInfo?.supports_mizer ? [["mizer", "MIZER 粒径谱", "graph-scatter"]] : []) as any]} />
-                </span>
-                {spec.htl.kind === "e2e" && (
-                  <>
-                    <span className="label top">E2E 功能群</span>
-                    <span className="control col" style={{ alignItems: "flex-start", gap: 8 }}>
-                      {(["macrobenthos", "fish1", "fish2"] as const).map((k) => (
-                        <Switch key={k} on={spec.htl.e2e[k]} onChange={(v) => upd((s) => { s.htl.e2e[k] = v; })} label={{ macrobenthos: "大型底栖动物（底层，摄食碎屑、沉积物与浮游生物）", fish1: "鱼 1 · 浮游食性（摄食浮游动物）", fish2: "鱼 2 · 底栖 / 鱼食性（摄食鱼 1 与底栖动物）" }[k]} />
-                      ))}
-                    </span>
-                    <span className="label">计算代码</span>
-                    <span className="control">
-                      <Seg value={engine} onChange={(v: string) => upd((s) => { s.htl.e2e.engine = v; })}
-                        options={[...(hosts?.e2e_engines?.official_available ? [["official", "官方代码", "verified"]] : []), ["reimplementation", "按论文方程重写", "beaker"]] as any} />
-                    </span>
-                    <span /><span className="hint">{engine === "official"
-                      ? "ECOSMO E2E v2.0 作者发布的开源 Fortran 代码，默认参数取自其官方算例。鱼类状态量为各水层浓度，并按猎物垂向分布分配新增生物量。"
-                      : hosts?.e2e_engines?.official_available
-                        ? "根据论文文字方程独立编写的对照实现，仅供方法学对比（半饱和常数单位理解与官方代码不同，详见教程“模型的局限与结果检验清单”）。"
-                        : "内核中未包含官方代码，仅可使用按论文方程重写的版本。重新编译内核（pnpm kernel）即可编入官方代码。"}</span>
-                    {engine === "official" && (
-                      <>
-                        <span className="label">物质收支</span>
-                        <span className="control">
-                          {hosts?.e2e_engines?.corrections_available
-                            ? <Seg value={spec.htl.e2e.corrected ? "fixed" : "orig"} onChange={(v: string) => upd((s) => { s.htl.e2e.corrected = v === "fixed"; })}
-                                options={[["orig", "原样（论文所用代码）"], ["fixed", "修正版（收支闭合）", "check"]] as any} />
-                            : <span className="soft">内核编译于修正补丁之前，重新运行 pnpm kernel 后可选修正版</span>}
-                        </span>
-                        <span /><span className="hint">{spec.htl.e2e.corrected
-                          ? "修复官方代码中 5 处违反质量守恒或耗氧方向的编码错误（详见教程“E2E 功能群”一章），其余公式与参数不变。第 1 年结果与官方原代码几乎一致，长期运行后硅酸盐与硅藻不再异常流失。"
-                          : "逐行运行作者发布的原始代码，在 ERSEM 宿主下可复现论文参考输出；但原始代码中水层鱼类的 DOM 排泄项丢失、呼吸碳未进入 DIC、呼吸耗氧符号写反，且硅按固定比例扣除导致长期运行后硅酸盐显著流失。分析物质循环或浮游植物群落时建议选用修正版。"}</span>
-                      </>
-                    )}
-                  </>
-                )}
-                {spec.htl.kind === "mizer" && (
-                  <>
-                    <span className="label">高营养级反馈</span>
-                    <span className="control"><Seg value={spec.htl.mizer.feedback ? "two" : "one"} options={[["two", "双向（有反馈）"], ["one", "单向（无反馈 / 离线）"]]} onChange={(v) => upd((s) => { s.htl.mizer.feedback = v === "two"; })} /></span>
-                    <span /><span className="hint"><Term k="单向耦合">单向</Term>：鱼类读取浮游生物生长，但不扣除被捕食的猎物，也不写回排泄与呼吸通量。<Term k="双向耦合">双向</Term>：鱼类捕食实时消耗浮游生物，排泄与呼吸通量实时返回宿主。</span>
-                  </>
-                )}
+          <div className="cfg-form">
+            <section className="cfg-group">
+              <h3>这个配置是做什么的</h3>
+              <div className="sf"><label className="sf-label">说明</label><textarea className="input" rows={2} value={c.description ?? ""} placeholder="例如：在基准上加入两类鱼，看它们怎样压低浮游动物" onChange={(e) => { setC({ ...c, description: e.target.value }); setDirty(true); }} /></div>
+              {c.origin && <div className="sf"><label className="sf-label">来源</label><div className="soft small">{c.origin}</div></div>}
+            </section>
+
+            <section className="cfg-group">
+              <h3>有哪些生物</h3>
+              <div className="sf">
+                <label className="sf-label">低营养级模型（<Term k="宿主" />）</label>
+                <div className="sf-control"><Select value={spec.host} onChange={(v) => upd((s) => { s.host = v; if (v !== "ersem" && s.htl.kind === "mizer") s.htl.kind = "none"; })}>
+                  {hosts?.hosts?.map((h: any) => <option key={h.id} value={h.id}>{h.label}</option>)}
+                </Select></div>
+                <div className="hint">{hostInfo?.description}（{hostInfo?.reference}）</div>
               </div>
-            </div>
-            <div className="section">
-              <div className="section-header"><Icon name="symbol-misc" /><h3>浮游动物闭合死亡率（<Term k="闭合项" />）</h3></div>
-              <div className="form">
-                <span className="label">浮游动物死亡率</span>
-                <span className="control"><input className="input num" style={{ maxWidth: 120 }} type="number" step="0.05" value={spec.ltl.zoo_mortality_factor} onChange={(e) => upd((s) => { s.ltl.zoo_mortality_factor = +e.target.value; })} /><span className="unit">× 宿主默认值</span></span>
-                <span /><span className="hint">“浮游动物死亡率 +20%”对照用 1.2；ECOSMO 耦合鱼类时默认 0.8（Vijayakumaran 等 2026）。</span>
-                {spec.host === "ersem" && (
-                  <>
-                    <span className="label top">ERSEM Z4</span>
-                    <span className="control col" style={{ alignItems: "flex-start", gap: 8 }}>
-                      <Switch on={spec.ltl.z4_cannibalism} onChange={(v) => upd((s) => { s.ltl.z4_cannibalism = v; })} label="中型浮游动物种内捕食（闭合项）" />
-                      <Switch on={spec.ltl.z4_basal_mortality} onChange={(v) => upd((s) => { s.ltl.z4_basal_mortality = v; })} label="Z4 基础死亡与越冬死亡" />
-                      <span className="hint">双向耦合 MIZER 时通常关闭这两项，由显式的鱼类捕食取代（Powley 等 2026）。</span>
-                    </span>
-                  </>
-                )}
+              <div className="sf">
+                <label className="sf-label">鱼和底栖动物（高营养级）</label>
+                <div className="sf-control"><Seg value={spec.htl.kind} onChange={(v: string) => upd((s) => { s.htl.kind = v; })} options={[["none", "不加"], ["e2e", "E2E 功能群", "organization"], ...(hostInfo?.supports_mizer ? [["mizer", "MIZER 粒径谱", "graph-scatter"]] : []) as any]} /></div>
+                <div className="hint">{spec.htl.kind === "none" ? "只有营养盐和浮游生物，鱼的作用用下面的浮游动物死亡率代替。" : spec.htl.kind === "e2e" ? "按“吃什么、住哪里”把鱼和底栖分成几个功能群。" : "所有鱼按体重排成连续的粒径谱（约 100 档）。"}</div>
               </div>
-            </div>
-            <Overrides spec={spec} upd={upd} />
+              {spec.htl.kind === "e2e" && <>
+                <div className="sf">
+                  <label className="sf-label">接入哪些功能群</label>
+                  <div className="cfg-switches">
+                    {(["macrobenthos", "fish1", "fish2"] as const).map((k) => (
+                      <Switch key={k} on={spec.htl.e2e[k]} onChange={(v) => upd((s) => { s.htl.e2e[k] = v; })} label={{ macrobenthos: "大型底栖动物（住在海底，吃碎屑、沉积物和浮游生物）", fish1: "鱼 1 · 浮游食性（吃浮游动物）", fish2: "鱼 2 · 底栖 / 鱼食性（吃鱼 1 和底栖动物）" }[k]} />
+                    ))}
+                  </div>
+                </div>
+                <div className="sf">
+                  <label className="sf-label">计算代码</label>
+                  <div className="sf-control"><Seg value={engine} onChange={(v: string) => upd((s) => { s.htl.e2e.engine = v; })}
+                    options={[...(hosts?.e2e_engines?.official_available ? [["official", "官方代码", "verified"]] : []), ["reimplementation", "按论文方程重写", "beaker"]] as any} /></div>
+                  <div className="hint">{engine === "official"
+                    ? "ECOSMO E2E v2.0 作者发布的开源 Fortran 代码，默认参数取自其官方算例。鱼类状态量为各水层浓度，并按猎物垂向分布分配新增生物量。"
+                    : hosts?.e2e_engines?.official_available
+                      ? "根据论文文字方程独立编写的对照实现，仅供方法学对比（半饱和常数单位理解与官方代码不同，详见教程“模型的局限与结果检验清单”）。"
+                      : "内核中未包含官方代码，仅可使用按论文方程重写的版本。重新编译内核（pnpm kernel）即可编入官方代码。"}</div>
+                </div>
+                {engine === "official" && <div className="sf">
+                  <label className="sf-label">物质收支</label>
+                  <div className="sf-control">{hosts?.e2e_engines?.corrections_available
+                    ? <Seg value={spec.htl.e2e.corrected ? "fixed" : "orig"} onChange={(v: string) => upd((s) => { s.htl.e2e.corrected = v === "fixed"; })}
+                        options={[["orig", "原样（论文所用代码）"], ["fixed", "修正版（收支闭合）", "check"]] as any} />
+                    : <span className="soft">内核编译于修正补丁之前，重新运行 pnpm kernel 后可选修正版</span>}</div>
+                  <div className="hint">{spec.htl.e2e.corrected
+                    ? "修复官方代码中 5 处违反质量守恒或耗氧方向的编码错误（详见教程“E2E 功能群”一章），其余公式与参数不变。第 1 年结果与官方原代码几乎一致，长期运行后硅酸盐与硅藻不再异常流失。"
+                    : "逐行运行作者发布的原始代码，在 ERSEM 宿主下可复现论文参考输出；但原始代码中水层鱼类的 DOM 排泄项丢失、呼吸碳未进入 DIC、呼吸耗氧符号写反，且硅按固定比例扣除导致长期运行后硅酸盐显著流失。分析物质循环或浮游植物群落时建议选用修正版。"}</div>
+                </div>}
+              </>}
+              {spec.htl.kind === "mizer" && <div className="sf">
+                <label className="sf-label">鱼对饵料有没有反馈</label>
+                <div className="sf-control"><Seg value={spec.htl.mizer.feedback ? "two" : "one"} options={[["two", "双向（有反馈）"], ["one", "单向（无反馈 / 离线）"]]} onChange={(v) => upd((s) => { s.htl.mizer.feedback = v === "two"; })} /></div>
+                <div className="hint"><Term k="单向耦合">单向</Term>：鱼类读取浮游生物生长，但不扣除被捕食的猎物，也不写回排泄与呼吸通量。<Term k="双向耦合">双向</Term>：鱼类捕食实时消耗浮游生物，排泄与呼吸通量实时返回宿主。</div>
+              </div>}
+            </section>
+
+            <section className="cfg-group">
+              <h3>没画出来的捕食者（<Term k="闭合项" />）</h3>
+              <p className="cfg-lead">模型顶端以上还有没被模拟的捕食者，用浮游动物的额外死亡来代表它们。</p>
+              <div className="sf">
+                <label className="sf-label">浮游动物死亡率</label>
+                <div className="sf-control"><input className="input num" style={{ maxWidth: 120 }} type="number" step="0.05" value={spec.ltl.zoo_mortality_factor} onChange={(e) => upd((s) => { s.ltl.zoo_mortality_factor = +e.target.value; })} /><span className="unit">× 宿主默认值</span></div>
+                <div className="hint">“浮游动物死亡率 +20%”对照用 1.2；ECOSMO 耦合鱼类时默认 0.8（Vijayakumaran 等 2026）。</div>
+              </div>
+              {spec.host === "ersem" && <div className="sf">
+                <label className="sf-label">ERSEM 中型浮游动物 Z4</label>
+                <div className="cfg-switches">
+                  <Switch on={spec.ltl.z4_cannibalism} onChange={(v) => upd((s) => { s.ltl.z4_cannibalism = v; })} label="中型浮游动物种内捕食（闭合项）" />
+                  <Switch on={spec.ltl.z4_basal_mortality} onChange={(v) => upd((s) => { s.ltl.z4_basal_mortality = v; })} label="Z4 基础死亡与越冬死亡" />
+                </div>
+                <div className="hint">双向耦合 MIZER 时通常关闭这两项，由显式的鱼类捕食取代（Powley 等 2026）。</div>
+              </div>}
+            </section>
+
+            <section className="cfg-group"><Overrides spec={spec} upd={upd} /></section>
           </div>
         )}
         {tab === "params" && (spec.htl.kind === "none" ? <Empty icon="circle-large-outline" title="没有高营养级模块">当前配置仅包含低营养级宿主，高营养级捕食由浮游动物闭合死亡率隐式代表。如需引入显式鱼类或底栖动物，请在“组成”标签页选择 E2E 功能群或 MIZER 粒径谱。</Empty>
@@ -227,17 +243,48 @@ function ConfigEditor({ cfg, onSaved, onDeleted }: { cfg: any; onSaved: (c: any)
   );
 }
 
-function NodeInfo({ graph, id }: { graph: any; id: string }) {
+function NodeInfo({ graph, id, onClose }: { graph: any; id: string; onClose: () => void }) {
   const n = graph.nodes.find((x: any) => x.id === id);
   const lab = (i: string) => graph.nodes.find((x: any) => x.id === i)?.label ?? i;
-  const ins = graph.edges.filter((e: any) => e.to === id && e.kind !== "uptake");
-  const outs = graph.edges.filter((e: any) => e.from === id && e.kind !== "uptake");
+  const ins = graph.edges.filter((e: any) => e.to === id && e.kind !== "uptake").sort((a: any, b: any) => b.w - a.w);
+  const outs = graph.edges.filter((e: any) => e.from === id && e.kind !== "uptake").sort((a: any, b: any) => (b.w ?? 0) - (a.w ?? 0));
   if (!n) return null;
+  const bar = (w: number) => <span className="fw-bar"><i style={{ width: `${Math.min(1, w) * 100}%` }} /></span>;
   return (
-    <div style={{ borderTop: "1px solid var(--border)", padding: "12px 18px", display: "grid", gridTemplateColumns: "220px 1fr 1fr", gap: 18 }}>
-      <div><b style={{ color: "var(--fg-strong)" }}>{n.label}</b><div className="soft small mono">{n.var}</div></div>
-      <div><div className="eyebrow" style={{ marginBottom: 4 }}>食物来源</div>{ins.length ? ins.map((e: any) => <div key={e.from} className="small">{lab(e.from)} <span className="soft">偏好 {e.w}{e.sigma ? ` · σ ${e.sigma} d⁻¹` : ""}</span></div>) : <span className="soft small">–</span>}</div>
-      <div><div className="eyebrow" style={{ marginBottom: 4 }}>被谁摄食 / 去向</div>{outs.length ? outs.map((e: any) => <div key={e.to} className="small">{lab(e.to)} <span className="soft">{e.kind === "waste" ? "废物流" : `偏好 ${e.w}`}</span></div>) : <span className="soft small">–</span>}</div>
+    <div className="fw-node-info">
+      <div className="fw-read-head"><div><h3>{n.label}</h3><div className="soft small mono">{n.var}</div></div><IconBtn icon="close" title="返回读图说明" size="sm" onClick={onClose} /></div>
+      <h4>它吃什么</h4>
+      {ins.length ? <ul>{ins.map((e: any) => <li key={e.from}><span className="grow">{lab(e.from)}</span>{e.kind !== "waste" && bar(e.w)}<span className="soft small num">{e.kind === "waste" ? "废物流" : `偏好 ${e.w}`}{e.sigma ? ` · σ ${e.sigma}` : ""}</span></li>)}</ul> : <p className="soft small">不摄食其他类群（靠光合作用或吸收营养盐）。</p>}
+      <h4>谁吃它 / 它去哪里</h4>
+      {outs.length ? <ul>{outs.map((e: any) => <li key={e.to}><span className="grow">{lab(e.to)}</span>{e.kind !== "waste" && bar(e.w)}<span className="soft small num">{e.kind === "waste" ? "废物流" : `偏好 ${e.w}`}</span></li>)}</ul> : <p className="soft small">没有捕食者：它是这个配置里最高的一级。</p>}
+      <p className="hint" style={{ marginTop: 12 }}>偏好 a 是捕食者在几种饵料之间的分配权重（0–1）；σ 是最大摄食率（每天）。</p>
+    </div>
+  );
+}
+
+/** What the food web of this configuration shows, worked out from the graph itself. */
+function GraphReading({ graph, spec }: { graph: any; spec: any }) {
+  const living = graph.nodes.filter((n: any) => !["nutrient", "organic"].includes(n.role));
+  const top = [...living].sort((a: any, b: any) => b.level - a.level)[0];
+  const links = graph.edges.filter((e: any) => e.kind === "ltl" || e.kind === "htl").length;
+  const kind = spec.htl.kind;
+  const groups = kind === "e2e" ? (["macrobenthos", "fish1", "fish2"] as const).filter((k) => spec.htl.e2e?.[k]).map((k) => ({ macrobenthos: "大型底栖", fish1: "鱼 1", fish2: "鱼 2" }[k])) : [];
+  return (
+    <div className="fw-reading">
+      <h3>这张图说明了什么</h3>
+      <p>这个配置里有 <b>{living.length}</b> 类生物、<b>{links}</b> 条“谁吃谁”的关系，最高一级是<b>{top?.label ?? "–"}</b>。</p>
+      <p>{kind === "none" ? <>没有显式的鱼和底栖动物。它们对浮游动物的捕食，用浮游动物的闭合死亡率代替（在“组成”里调整）。这是最简单的基准。</>
+        : kind === "e2e" ? <>接入了 {groups.join("、") || "（未勾选类群）"}。它们按偏好吃浮游动物、碎屑和彼此，吃掉多少就从水里扣多少，排泄和死亡再回到营养盐和碎屑。</>
+        : spec.htl.mizer?.feedback !== false ? <>鱼按体重排成连续的粒径谱。<b>双向耦合</b>：鱼吃掉的浮游动物从水里扣除，呼吸和排泄回到水里，鱼会反过来改变浮游生物。</>
+        : <>鱼按体重排成连续的粒径谱。<b>单向耦合</b>（虚线）：鱼读取浮游生物来长大，但不扣除饵料，也不把排泄还回水里，浮游生物“感觉不到”鱼。</>}</p>
+      <h3>怎么读</h3>
+      <ul>
+        <li>从下往上，营养级越来越高：营养盐 → 浮游植物 → 浮游动物 → 鱼和底栖。</li>
+        <li>箭头从食物指向吃它的生物，线越粗，偏好越高；流动的小点表示能量往上走。</li>
+        <li>颜色区分类群，和结果页的图例一致。</li>
+        <li>点一个方块，看它吃什么、被谁吃。</li>
+      </ul>
+      <p className="hint">改动“组成”后图会立即更新；保存后再到“实验与运行”和原配置组成对照。</p>
     </div>
   );
 }
@@ -268,7 +315,7 @@ function E2EParams({ spec, defaults, upd }: { spec: any; defaults: any; upd: (fn
           <div key={k}>
             <div className="section-header"><Icon name={k === "MB" ? "layers" : "symbol-event"} /><h3>{HTL_NAMES[k]}</h3></div>
             <div style={{ display: "grid", gridTemplateColumns: "minmax(0,1.4fr) minmax(0,1fr)", gap: 16 }}>
-              <div className="panel" style={{ overflow: "hidden" }}>
+              <div className="fw-table">
                 <table className="table">
                   <thead><tr><th>参数</th><th>含义</th><th className="num">值</th><th>单位</th></tr></thead>
                   <tbody>{defaults[k].params.map((r: any) => (
@@ -276,7 +323,7 @@ function E2EParams({ spec, defaults, upd }: { spec: any; defaults: any; upd: (fn
                   ))}</tbody>
                 </table>
               </div>
-              <div className="panel" style={{ overflow: "hidden" }}>
+              <div className="fw-table">
                 <table className="table">
                   <thead><tr><th>饵料</th><th className="num">摄食率 σ (d⁻¹)</th><th className="num">偏好 a</th></tr></thead>
                   <tbody>{defaults[k].prey.map((r: any) => (
@@ -308,7 +355,7 @@ function MizerParams({ spec, defaults, upd }: { spec: any; defaults: any; upd: (
   return (
     <div className="col" style={{ gap: 14, maxWidth: 900 }}>
       <Notice kind="plain">默认值来自 Powley et al. (2026) 表 S1。γ、q 依据 Acuña et al. (2011) 重新拟合；原 Blanchard (2009) 的 γ = 640、q = 0.82 会使双向耦合时中型浮游动物崩溃。</Notice>
-      <div className="panel" style={{ overflow: "hidden" }}>
+      <div className="fw-table">
         <table className="table">
           <thead><tr><th>参数</th><th>含义</th><th className="num">值</th><th>单位</th></tr></thead>
           <tbody>{defaults?.mizer?.params.map((r: any) => (
@@ -327,10 +374,10 @@ function Overrides({ spec, upd }: { spec: any; upd: (fn: (s: any) => void) => vo
   const [val, setVal] = useState("");
   const list = spec.overrides ?? [];
   return (
-    <div className="section">
-      <div className="section-header"><Icon name="json" /><h3>高级参数覆盖</h3></div>
-      <div className="section-desc">按 YAML 路径直接覆盖 fabm.yaml 中的任意模块参数，例如 <code>instances/P1/parameters/sum</code>（硅藻最大生长率）。</div>
-      <div className="panel" style={{ overflow: "hidden" }}>
+    <div>
+      <h3>高级参数覆盖</h3>
+      <p className="cfg-lead">按 YAML 路径直接覆盖 fabm.yaml 中的任意模块参数，例如 <code>instances/P1/parameters/sum</code>（硅藻最大生长率）。</p>
+      <div className="fw-table">
         <table className="table">
           <thead><tr><th>路径</th><th className="num">值</th><th style={{ width: 40 }} /></tr></thead>
           <tbody>

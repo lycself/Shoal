@@ -107,79 +107,113 @@ function ProjectHub({ onNew }: { onNew: () => void }) {
     { n: 6, page: "shelf", title: "三维陆架（可选）", why: "把成百上千根水柱铺满整片陆架，看浅海和深海的空间差异。", state: (shelves.data ?? []).some((s) => s.status === "done") ? "done" : (shelves.data ?? []).some((s) => s.status === "running") ? "busy" : "optional",
       facts: <>{shelves.data?.length ?? 0} 项陆架研究 · 水柱集合，空间分布图与区域统计</>, action: "打开" },
   ];
-  const stateIcon = { done: ["pass-filled", "var(--ok)"], todo: ["circle-large-outline", "var(--fg-soft)"], busy: ["loading", "var(--accent)"], warn: ["warning", "var(--warn)"], optional: ["circle-large-outline", "var(--fg-soft)"] } as const;
   const notes = site?.lat != null ? siteNotes(site.lat, site.lon, site.depth) : [];
   // the first unfinished step is "next"; while it is still running nothing is highlighted
   const firstOpen = steps.findIndex((x) => x.state !== "done" && x.state !== "optional");
   const nextIdx = firstOpen >= 0 && steps[firstOpen].state !== "busy" ? firstOpen : -1;
+  const act = async (s: Step) => {
+    if (s.onAction) return s.onAction();
+    if (s.n === 1 && p.site_status !== "ready" && p.site_status !== "building") await api.post(`/projects/${p.id}/site/build`);
+    if (s.n === 4 && done.length) {
+      // open the first finished experiment, baseline first, so every percentage has a stated reference
+      const latest = (cid: string) => rs.find((r) => r.config_id === cid);
+      const e = (exps.data ?? []).find((x) => x.items.length && x.items.every((it: any) => latest(it.config_id)?.status === "done"));
+      setSelectedRuns(e ? baselineFirst(e).map((it: any) => latest(it.config_id).id) : done.slice(0, 1).map((r) => r.id));
+    }
+    setPage(s.page);
+  };
+  // with the main steps done, point at checking the model before drawing conclusions
+  const verify = nextIdx < 0 && !steps.some((x) => x.state === "busy") && done.length ? steps.find((x) => x.n === 5) ?? null : null;
+  const next = nextIdx >= 0 ? steps[nextIdx] : verify;
+  const running = steps.find((x) => x.state === "busy");
+  const nDone = steps.filter((x) => x.state === "done").length;
   return (
-    <div className="page" style={{ maxWidth: 1240 }}>
-      <div className="page-header">
-        <div>
-          <div className="page-title">{p.name}</div>
-          <div className="page-hint">{p.description}</div>
-          {p.paper && <div className="soft small" style={{ marginTop: 2, fontStyle: "italic" }}>方法参考：{p.paper}</div>}
+    <div className="page hub-page">
+      <header className="hub-head">
+        <div className="grow">
+          <h1>{p.name}</h1>
+          {p.description && <p>{p.description}</p>}
+          {p.paper && <p className="hub-cite">方法参考：{p.paper}</p>}
         </div>
-      </div>
+        <div className="hub-head-actions">
+          <Btn icon="mortar-board" onClick={() => startLesson("first")}>第一课</Btn>
+          <Btn icon="new-folder" onClick={onNew}>新建项目…</Btn>
+        </div>
+      </header>
+
       <div className="hub">
         <section>
-          <div className="sec-title">研究流程<span className="soft">按顺序完成，每一步都可以回来修改</span><span className="grow" /><a className="link small" style={{ fontWeight: 400 }} onClick={() => startLesson("first")}>第一次用？跟着做第一课</a></div>
-          <div className="steps">
-            {steps.map((s, i) => {
-              const [ic, col] = stateIcon[s.state];
-              return (
-                <div key={s.n} data-guide={`hub-step-${s.n}`} className={`step ${i === nextIdx ? "next" : ""}`}>
-                  <span className="step-mark" style={{ color: col }}><Icon name={ic} spin={s.state === "busy"} /></span>
-                  <div className="grow">
-                    <div className="step-title"><span className="step-n">{s.n}</span>{s.title}{i === nextIdx && <span className="step-next">下一步</span>}</div>
-                    <div className="step-why">{s.why}</div>
-                    <div className="step-facts">{s.facts}</div>
-                  </div>
-                  <Btn size="sm" variant={i === nextIdx ? "primary" : "ghost"}
-                    onClick={async () => {
-                      if (s.onAction) return s.onAction();
-                      if (s.n === 1 && p.site_status !== "ready" && p.site_status !== "building") await api.post(`/projects/${p.id}/site/build`);
-                      if (s.n === 4 && done.length) {
-                        // open the first finished experiment, baseline first, so every percentage has a stated reference
-                        const latest = (cid: string) => rs.find((r) => r.config_id === cid);
-                        const e = (exps.data ?? []).find((x) => x.items.length && x.items.every((it: any) => latest(it.config_id)?.status === "done"));
-                        setSelectedRuns(e ? baselineFirst(e).map((it: any) => latest(it.config_id).id) : done.slice(0, 1).map((r) => r.id));
-                      }
-                      setPage(s.page);
-                    }}>{s.action}</Btn>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-        <aside className="col" style={{ gap: 26 }}>
-          <section data-guide="hub-site">
-            <div className="sec-title">站点<span className="soft">{site.name}</span></div>
-            {site?.lat != null && <MapCanvas box={[Math.floor(site.lat - 7), Math.ceil(site.lat + 7), Math.floor(site.lon - 11), Math.ceil(site.lon + 11)]} marker={{ lat: site.lat, lon: site.lon }} height={240} showBathyLegend={false} />}
-            {site?.lat != null && <div className="soft small" style={{ marginTop: 6 }}>{fmtLatLon(site.lat, site.lon)} · 水深 {site.depth ?? "?"} m</div>}
-            {p.site_status === "ready" && <SeaSeason pid={p.id} lat={site?.lat ?? 50} />}
-            {notes.length > 0 && <div className="reading" style={{ fontSize: 12.5, marginTop: 6 }}><ul>{notes.slice(0, 3).map((x, i) => <li key={i} className={x.warn ? "reading-warn" : undefined}>{x.text}</li>)}</ul></div>}
-          </section>
-          <section>
-            <div className="sec-title">最近运行<span className="grow" /><a className="link small" onClick={() => setPage("experiments")}>全部</a></div>
-            <div className="plain-list">
-              {rs.slice(0, 5).map((r) => (
-                <div key={r.id} className="row"><StatusBadge status={r.status} /><span className="grow ellipsis">{r.label}</span><span className="soft small num">{(r.created || "").slice(5, 16).replace("T", " ")}</span></div>
-              ))}
-              {!rs.length && <div className="soft small">还没有运行</div>}
+          <div className="hub-now">
+            <Icon name={next ? "arrow-circle-right" : running ? "loading" : "pass-filled"} spin={!next && !!running} />
+            <div className="grow">
+              <div className="t">{next ? <>{verify ? "下结论之前：" : "下一步："}{next.title}</> : running ? <>正在进行：{running.title}</> : "主要步骤都完成了"}</div>
+              <div className="d">{next ? next.why : running ? "算完会自动更新，下方状态栏也能看到进度。" : "可以回到任何一步修改，再跑一组对照实验。"}</div>
             </div>
+            {next && <Btn variant="primary" data-guide={`hub-step-${next.n}-go`} onClick={() => act(next)}>{next.action}</Btn>}
+          </div>
+
+          <div className="hub-flow-head"><h2>研究流程</h2><span>{nDone} / {steps.length} 步完成 · 按顺序做，每一步都可以回来修改</span></div>
+          <ol className="flow">
+            {steps.map((s, i) => (
+              <li key={s.n} data-guide={`hub-step-${s.n}`} className={`flow-row ${s.state} ${i === nextIdx || s === verify ? "next" : ""}`}>
+                <span className="flow-mark">{s.state === "done" ? <Icon name="check" /> : s.state === "busy" ? <Icon name="loading" spin /> : s.state === "warn" ? <Icon name="warning" /> : s.n}</span>
+                <div className="flow-body">
+                  <div className="flow-title">{s.title}{(i === nextIdx || s === verify) && <span className="flow-tag">{verify ? "建议" : "下一步"}</span>}</div>
+                  <div className="flow-why">{s.why}</div>
+                  <div className="flow-facts">{s.facts}</div>
+                </div>
+                {/* the next step's main action already sits in the banner above, so every row keeps a quiet button */}
+                <Btn onClick={() => act(s)}>{s.action}</Btn>
+              </li>
+            ))}
+          </ol>
+        </section>
+
+        <aside className="hub-side">
+          <section data-guide="hub-site">
+            <div className="hub-sec"><h2>站点</h2><a className="link small" onClick={() => setPage("site")}>打开</a></div>
+            <div className="hub-site-name">{site.name}</div>
+            {site?.lat != null && (() => {
+              // a landscape box, so the small map fills the column width instead of leaving a white strip
+              const half = Math.min(40, (5 * 1.7) / Math.cos((site.lat * Math.PI) / 180));
+              return <MapCanvas box={[Math.floor(site.lat - 5), Math.ceil(site.lat + 5), Math.floor(site.lon - half), Math.ceil(site.lon + half)]} marker={{ lat: site.lat, lon: site.lon }} height={250} showBathyLegend={false} compact />;
+            })()}
+            <div className="site-facts hub-facts">
+              <div><span>位置</span><b className="num">{site.lat != null ? fmtLatLon(site.lat, site.lon) : "–"}</b></div>
+              <div><span>水深</span><b className="num">{site.depth ?? "?"} m</b></div>
+              <div><span>垂向层数</span><b className="num">{sim.nlev} 层</b></div>
+              <div><span>模拟</span><b className="num">{(+sim.years || 1) + (+sim.spinup_years || 0)} 年{sim.mode === "repeat" ? `（末 ${sim.years} 年分析）` : ""}</b></div>
+            </div>
+            {p.site_status === "ready" && <SeaSeason pid={p.id} lat={site?.lat ?? 50} />}
+            {notes.length > 0 && <ul className="site-notes" style={{ marginTop: 10 }}>{notes.slice(0, 3).map((x, i) => <li key={i} className={x.warn ? "warn" : undefined}><Icon name={x.warn ? "warning" : "info"} />{x.text}</li>)}</ul>}
           </section>
+
           <section>
-            <div className="sec-title">其他项目<span className="grow" /><Btn size="sm" icon="new-folder" onClick={onNew}>新建项目…</Btn><IconBtn icon="refresh" title="刷新项目列表" size="sm" onClick={() => refreshProjects()} /></div>
-            <div className="plain-list">
+            <div className="hub-sec"><h2>最近运行</h2><a className="link small" onClick={() => setPage("experiments")}>全部</a></div>
+            <ul className="hub-list">
+              {rs.slice(0, 5).map((r) => (
+                <li key={r.id} onClick={() => setPage("experiments")}>
+                  <span className={`hub-dot ${r.status}`} data-tip={{ done: "完成", failed: "失败", running: "运行中", queued: "排队中", cancelled: "已取消" }[r.status as string] ?? r.status} />
+                  <span className="grow ellipsis">{r.label}</span>
+                  <span className="soft small num">{(r.created || "").slice(5, 16).replace("T", " ")}</span>
+                </li>
+              ))}
+              {!rs.length && <li className="empty-li">还没有运行</li>}
+            </ul>
+          </section>
+
+          <section>
+            <div className="hub-sec"><h2>其他项目</h2><IconBtn icon="refresh" title="刷新项目列表" size="sm" onClick={() => refreshProjects()} /></div>
+            <ul className="hub-list">
               {projects.filter((x) => x.id !== p.id).map((x) => (
-                <div key={x.id} className="row hover" onClick={() => openProject(x.id)}>
+                <li key={x.id} onClick={() => openProject(x.id)}>
+                  <Icon name="folder" />
                   <span className="grow ellipsis" title={x.site?.name}>{x.name}</span>
                   <IconBtn icon="trash" title="移到回收站" danger size="sm" onClick={async (e) => { e.stopPropagation(); if (!(await ask(`将项目“${x.name}”移到回收站（workspace/trash）？可以从那里手动恢复。`, { danger: true, ok: "移到回收站" }))) return; await api.del(`/projects/${x.id}`); toast("已移到回收站", "ok"); refreshProjects(); }} />
-                </div>
+                </li>
               ))}
-              {projects.length <= 1 && <div className="soft small">没有其他项目</div>}
-            </div>
+              {projects.length <= 1 && <li className="empty-li">没有其他项目</li>}
+            </ul>
           </section>
         </aside>
       </div>

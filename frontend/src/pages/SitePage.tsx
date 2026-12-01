@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useMemo, useState } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import { ask } from "../dialog";
 import { api } from "../api";
 import { MapCanvas } from "../components/MapCanvas";
@@ -29,7 +29,7 @@ export default function SitePage() {
       <div className="page-header">
         <div>
           <div className="row"><PanelToggle id="site" label="站点信息与模拟设置" /><div className="page-title">站点与物理</div><HelpLink chapter="02-water-column" title="一维水柱物理（学习库）" /></div>
-          <div className="page-hint" data-guide="site-hint">这片海的物理环境：天气、实测水温盐度剖面、水深，以及水柱怎么分层、算多少年。先看右侧的天气和实测剖面，了解这片海一年里怎么冷暖、是否分层。</div>
+          <div className="page-hint" data-guide="site-hint">这片海的天气、实测剖面和水深，以及水柱怎么分层、算多少年。先看右侧的天气和剖面，了解它一年里怎么冷暖、是否分层。</div>
         </div>
         <div className="page-actions">
           <StatusBadge status={siteJob ? "building" : p.site_status} />
@@ -46,23 +46,25 @@ export default function SitePage() {
       )}
       {p.site_status === "error" && <Notice kind="danger">站点构建失败：{p.site_error}。请检查网络后重试，或改用离线演示站点。</Notice>}
       </>} id="site" label="站点信息与模拟设置" initial={360} min={300} max={480} side={
-        <div className="split-scroll">
+        <div className="split-scroll site-side">
           <div className="tree-head">站点<span className="actions"><PanelToggle id="site" label="站点信息与模拟设置" inPanel /></span></div>
-          <div style={{ padding: "4px 16px 14px" }}>
-            <div style={{ fontSize: 15, fontWeight: 600, color: "var(--fg-strong)" }}>{site.name}</div>
-            <div className="soft small" style={{ marginBottom: 10 }}>{kindLabel}</div>
-            <div className="kv small">
-              <span className="k">位置</span><span className="v num">{fmtLatLon(site.lat, site.lon, 3)}</span>
-              <span className="k">水深</span><span className="v num">{site.depth ?? "?"} m</span>
-              <span className="k">强迫年份</span><span className="v num">{site.forcing_years?.join(" – ")}</span>
-              {site.woa_cell && <><span className="k">WOA 格点</span><span className="v num">{fmtLatLon(site.woa_cell[0], site.woa_cell[1], 1)}</span></>}
-              {site.sources && Object.entries(site.sources).map(([k, v]) => (
+          <section className="site-summary">
+            <h2>{site.name}</h2>
+            <div className="site-kind">{kindLabel}</div>
+            <div className="site-facts">
+              <div><span>位置</span><b className="num">{fmtLatLon(site.lat, site.lon, 2)}</b></div>
+              <div><span>水深</span><b className="num">{site.depth ?? "?"} m</b></div>
+              <div><span>气象年份</span><b className="num">{site.forcing_years?.join(" – ")}</b></div>
+              {site.woa_cell && <div><span>WOA 格点</span><b className="num">{fmtLatLon(site.woa_cell[0], site.woa_cell[1], 1)}</b></div>}
+            </div>
+            {site.sources && <div className="kv small site-sources">
+              {Object.entries(site.sources).map(([k, v]) => (
                 <Fragment key={k}><span className="k">{{ meteo: "气象", profiles: "剖面", depth: "水深" }[k] ?? k}</span><span className="v">{String(v)}</span></Fragment>
               ))}
-            </div>
-            {p.site.note && <div className="soft small" style={{ marginTop: 10, lineHeight: 1.6 }}>{p.site.note}</div>}
-            {site.lat != null && <div className="reading" style={{ fontSize: 12.5, marginTop: 10 }}><ul>{siteNotes(site.lat, site.lon, site.depth).map((x, i) => <li key={i} className={x.warn ? "reading-warn" : undefined}>{x.text}</li>)}</ul></div>}
-          </div>
+            </div>}
+            {p.site.note && <p className="site-note">{p.site.note}</p>}
+            {site.lat != null && <ul className="site-notes">{siteNotes(site.lat, site.lon, site.depth).map((x, i) => <li key={i} className={x.warn ? "warn" : undefined}><Icon name={x.warn ? "warning" : "info"} />{x.text}</li>)}</ul>}
+          </section>
           <SimSettings />
         </div>
       }>
@@ -72,18 +74,43 @@ export default function SitePage() {
           { id: "woa", label: "气候态剖面", icon: "layers", hidden: !forcing.data?.woa },
           { id: "grid", label: "垂向网格", icon: "list-flat" },
         ]} />
-        <div className="split-scroll" style={{ padding: 16 }}>
-          {tab === "map" && <div style={{ padding: 16 }}>
-            <MapCanvas box={[Math.floor(site.lat - 7), Math.ceil(site.lat + 7), Math.floor(site.lon - 12), Math.ceil(site.lon + 12)]} marker={{ lat: site.lat, lon: site.lon }} height={540}
-              onPick={(lat, lon) => { setMoveTo({ lat: +lat.toFixed(2), lon: +lon.toFixed(2) }); setEdit(true); }} />
-            <div className="soft small" style={{ marginTop: 4 }}>鼠标悬停显示坐标与水深；点击地图上的其他位置，可以把站点移到那里。</div>
-          </div>}
+        {tab === "map" && <SiteMap lat={site.lat} lon={site.lon} onPick={(lat, lon) => { setMoveTo({ lat: +lat.toFixed(2), lon: +lon.toFixed(2) }); setEdit(true); }} />}
+        {tab !== "map" && <div className="split-scroll" style={{ padding: "16px 20px" }}>
           {tab === "meteo" && (forcing.loading ? <Loading /> : forcing.data?.meteo ? <MeteoChart m={forcing.data.meteo} /> : <Empty icon="cloud" title="没有 ERA5 图表">该站点使用 GOTM 算例自带的强迫文件。</Empty>)}
           {tab === "woa" && forcing.data?.woa && <WoaView w={forcing.data.woa} depth={site.depth} />}
           {tab === "grid" && <GridView depth={site.depth ?? 80} nlev={p.simulation.nlev} />}
-        </div>
+        </div>}
       </Split>
       {edit && <SiteEditor at={moveTo} onClose={() => { setEdit(false); setMoveTo(null); }} />}
+    </div>
+  );
+}
+
+/** The location map fills its pane: the latitude span stays fixed (±7°) and the longitude span
+ *  follows the pane's shape, so a wide window shows more coastline instead of white margins. */
+function SiteMap({ lat, lon, onPick }: { lat: number; lon: number; onPick: (lat: number, lon: number) => void }) {
+  const ref = useRef<HTMLDivElement>(null);
+  const [size, setSize] = useState<[number, number] | null>(null);
+  useEffect(() => {
+    let t = 0;
+    const measure = () => ref.current && setSize([ref.current.clientWidth, ref.current.clientHeight]);
+    const ro = new ResizeObserver(() => { window.clearTimeout(t); t = window.setTimeout(measure, 120); });
+    measure();
+    if (ref.current) ro.observe(ref.current);
+    return () => { window.clearTimeout(t); ro.disconnect(); };
+  }, []);
+  const LEGEND = 76; // padding, the bathymetry legend and the hint underneath the map
+  let box: [number, number, number, number] | null = null;
+  if (size) {
+    const [w, h] = size, plotW = w - 64, plotH = Math.max(200, h - LEGEND - 34);
+    const kx = Math.cos((lat * Math.PI) / 180);
+    const half = Math.min(40, Math.max(6, (7 * plotW) / plotH / kx));
+    box = [Math.floor(lat - 7), Math.ceil(lat + 7), Math.floor(lon - half), Math.ceil(lon + half)];
+  }
+  return (
+    <div className="site-map" ref={ref}>
+      {size && box && <MapCanvas box={box} marker={{ lat, lon }} height={Math.max(240, size[1] - LEGEND)} onPick={onPick} />}
+      <div className="site-map-hint">鼠标悬停显示坐标与水深；点击地图上的其他位置，可以把站点移到那里。</div>
     </div>
   );
 }
@@ -110,45 +137,55 @@ function SimSettings() {
     relax_ts_days: "单根水柱没有海流送热，用它把温盐轻轻拉回实测背景；天数越大拉得越轻。",
     relax_nut_days: "同上，作用于营养盐；默认一年才轻扶一次，不干扰水华和耗氧。",
   };
-  const num = (k: string, label: string, unit?: string, opt?: any) => (
-    <><span className="label"><Term k={label.replace(/^(温盐|营养盐) ?/, "")}>{label}</Term></span><span className="control"><input className="input num" type="number" value={s[k] ?? ""} onChange={(e) => set(k, e.target.value === "" ? null : +e.target.value)} {...opt} /><span className="unit">{unit ?? ""}</span></span>
-      {HINT[k] && <><span /><span className="hint" style={{ marginTop: -4 }}>{HINT[k]}</span></>}</>
+  const field = (label: React.ReactNode, control: React.ReactNode, hint?: string, unit?: string) => (
+    <div className="sf">
+      <label className="sf-label">{label}</label>
+      <div className="sf-control">{control}{unit !== undefined && <span className="unit">{unit}</span>}</div>
+      {hint && <div className="hint">{hint}</div>}
+    </div>
+  );
+  const num = (k: string, label: string, unit: string, opt?: any) => field(
+    <Term k={label.replace(/^(温盐|营养盐) ?/, "")}>{label}</Term>,
+    <input className="input num" type="number" value={s[k] ?? ""} onChange={(e) => set(k, e.target.value === "" ? null : +e.target.value)} {...opt} />,
+    HINT[k], unit,
   );
   return (
-    <div style={{ borderTop: "1px solid var(--border)" }}>
-      <div className="tree-head" style={{ position: "sticky", top: 0, zIndex: 2, background: "var(--bg-side)" }}>模拟设置<span className="actions"><span className="soft" style={{ textTransform: "none", letterSpacing: 0, fontWeight: 500 }}>{total} 个模拟年</span>
-        {dirty && <><span className="warn-text" style={{ textTransform: "none", letterSpacing: 0, fontWeight: 500 }}>未保存</span><Btn variant="primary" size="sm" icon="save" onClick={save}>保存</Btn></>}</span></div>
-      <div style={{ padding: "4px 16px 16px" }}>
-        <div className="form tight" style={{ gridTemplateColumns: "98px minmax(0,1fr)", marginTop: 8 }}>
-          {/* the mode switch is a form row too, so it lines up with the fields below it */}
-          <span className="label">气象驱动</span>
-          <span className="control"><Seg value={s.mode} options={[["repeat", "重复同一年"], ["period", "真实年份"]]} onChange={(v) => set("mode", v)} /><span /></span>
-          {s.mode === "repeat" ? <>{num("repeat_year", "强迫年", "年")}{num("years", "分析年数", "年", { min: 1 })}</> : (
-            <>
-              <span className="label">时段</span>
-              <span className="control"><span className="pair">
-                <input className="input num" type="number" value={s.period?.[0] ?? fy[0]} onChange={(e) => set("period", [+e.target.value, s.period?.[1] ?? fy[1]])} />–
-                <input className="input num" type="number" value={s.period?.[1] ?? fy[1]} onChange={(e) => set("period", [s.period?.[0] ?? fy[0], +e.target.value])} />
-              </span><span className="unit">年</span></span>
-              {num("analysis_from", "分析起始", "年")}
-            </>
-          )}
-          {num("spinup_years", "预热", "年", { min: 0 })}
-          {num("nlev", "垂向层数", "层", { min: 5 })}
-          {num("dt", "时间步长", "s")}
-          {num("relax_ts_days", "温盐松弛", "天")}
-          {num("relax_nut_days", "营养盐松弛", "天")}
-          <span className="label">松弛营养盐</span>
-          <span className="control"><Select value={s.relax_nutrients === false ? "0" : "1"} onChange={(v) => set("relax_nutrients", v === "1")}><option value="1">开（WOA23）</option><option value="0">关</option></Select><span /></span>
-          <span className="label"><Term k="潮流混合" /></span>
-          <span className="control"><Select value={String(s.tide_scale ?? 1)} onChange={(v) => set("tide_scale", +v)}>
-            <option value="0">无潮（如地中海、波罗的海）</option><option value="0.5">弱</option><option value="1">中等（北海中部，默认）</option><option value="2">强（如东海、乔治浅滩）</option><option value="3">很强（大潮差海湾）</option>
-          </Select><span /></span>
-        </div>
-        <div className="hint" style={{ marginTop: 6 }}>一维模型没有真实潮汐，用周期性的水平压强梯度模拟 M2 潮流带来的底层湍流混合。潮流越强，浅水越容易全年混合、不形成层化。</div>
-        <div className="hint" style={{ marginTop: 10, lineHeight: 1.6 }}>
-          重复同一年气象：预热年数越多越接近稳态；快速试算可用 4 年预热，研究用途建议 10–20 年。真实年份序列：用于研究年际变化，前几年作为预热。
-        </div>
+    <div className="sim">
+      <div className="tree-head">模拟设置<span className="actions"><span className="soft" style={{ textTransform: "none", letterSpacing: 0, fontWeight: 500 }}>共 {total} 个模拟年</span></span></div>
+
+      <section className="sim-group">
+        <h3>时间：算哪几年</h3>
+        {field("气象驱动", <Seg value={s.mode} options={[["repeat", "重复同一年"], ["period", "真实年份"]]} onChange={(v) => set("mode", v)} />,
+          s.mode === "repeat" ? "反复使用同一年的天气，直到模型稳定；适合做对照实验。" : "按真实年份逐年推进，用来研究年际变化，前几年作为预热。")}
+        {s.mode === "repeat" ? <div className="sf-pair">{num("repeat_year", "强迫年", "年")}{num("years", "分析年数", "年", { min: 1 })}</div> : <>
+          {field("时段", <span className="pair">
+            <input className="input num" type="number" value={s.period?.[0] ?? fy[0]} onChange={(e) => set("period", [+e.target.value, s.period?.[1] ?? fy[1]])} />–
+            <input className="input num" type="number" value={s.period?.[1] ?? fy[1]} onChange={(e) => set("period", [s.period?.[0] ?? fy[0], +e.target.value])} />
+          </span>, undefined, "年")}
+          {num("analysis_from", "分析起始", "年")}
+        </>}
+        {num("spinup_years", "预热", "年", { min: 0 })}
+      </section>
+
+      <section className="sim-group">
+        <h3>网格：怎么切这根水柱</h3>
+        <div className="sf-pair">{num("nlev", "垂向层数", "层", { min: 5 })}{num("dt", "时间步长", "s")}</div>
+      </section>
+
+      <section className="sim-group">
+        <h3>补偿一维简化</h3>
+        <p className="sim-lead">单根水柱没有海流和真实潮汐，下面几项替它们把温盐、营养盐和底层混合维持在合理范围。</p>
+        <div className="sf-pair">{num("relax_ts_days", "温盐松弛", "天")}{num("relax_nut_days", "营养盐松弛", "天")}</div>
+        {field("松弛营养盐", <Select value={s.relax_nutrients === false ? "0" : "1"} onChange={(v) => set("relax_nutrients", v === "1")}><option value="1">开（WOA23）</option><option value="0">关</option></Select>)}
+        {field(<Term k="潮流混合" />, <Select value={String(s.tide_scale ?? 1)} onChange={(v) => set("tide_scale", +v)}>
+          <option value="0">无潮（如地中海、波罗的海）</option><option value="0.5">弱</option><option value="1">中等（北海中部，默认）</option><option value="2">强（如东海、乔治浅滩）</option><option value="3">很强（大潮差海湾）</option>
+        </Select>, "用周期性的水平压强梯度模拟 M2 潮流带来的底层湍流。潮流越强，浅水越容易全年混合、不形成分层。")}
+      </section>
+
+      <div className={`sim-save ${dirty ? "show" : ""}`}>
+        <span className="grow">有未保存的修改，下次运行生效</span>
+        <Btn onClick={() => { setS(p.simulation); setDirty(false); }}>撤销</Btn>
+        <Btn variant="primary" icon="save" onClick={save}>保存</Btn>
       </div>
     </div>
   );

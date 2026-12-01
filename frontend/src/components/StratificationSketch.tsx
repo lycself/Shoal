@@ -1,30 +1,37 @@
-import { useEffect, useRef, useState } from "react";
-import { Seg } from "./ui";
+import { useRef, useState } from "react";
 
-/* A sketch of one temperate shelf water column (shapes illustrative, magnitudes like the central
-   North Sea, 73 m): summer stratification versus winter mixing. Temperature and nitrate are smooth
-   tanh profiles whose parameters slide between the two seasons, so the hover readout and the
-   season animation share one formula. */
+/* A sketch of one temperate shelf water column through the year (shapes illustrative, magnitudes
+   like the central North Sea, 73 m deep). Each month has a surface and bottom temperature, a
+   surface and bottom nitrate and a mixed-layer depth; values in between are interpolated, so
+   dragging the month slider moves the profiles continuously, as the real sea does. Temperature
+   and nitrate are smooth tanh profiles of depth, so the hover readout uses the same formula. */
 
-type Season = "summer" | "winter";
 const DEPTH = 73;
-const P = {
-  summer: { ts: 16.8, tb: 8.0, ns: 0.2, nb: 7.5 },
-  winter: { ts: 7.2, tb: 7.2, ns: 8.5, nb: 8.5 },
+//                 Jan   Feb   Mar   Apr   May   Jun   Jul   Aug   Sep   Oct   Nov   Dec
+const TS = /* °C */ [7.2, 6.8, 6.8, 8.0, 10.5, 13.5, 15.5, 16.8, 15.5, 13.0, 10.5, 8.5];
+const TB = /* °C */ [7.2, 6.8, 6.8, 7.0, 7.2, 7.4, 7.6, 8.0, 8.4, 9.0, 10.2, 8.5];
+const NS = /* mmol/m³ */ [8.5, 8.6, 8.0, 3.0, 0.5, 0.2, 0.2, 0.2, 0.5, 2.5, 6.0, 8.0];
+const NB = /* mmol/m³ */ [8.5, 8.6, 8.2, 7.6, 7.2, 7.0, 7.2, 7.5, 7.8, 8.0, 7.0, 8.0];
+const ZC = /* m, middle of the thermocline */ [40, 40, 30, 16, 12, 16, 20, 22, 28, 40, 55, 50];
+
+/** month m in [0, 12): 0 = mid-January; wraps from December back to January */
+const at = (arr: number[], m: number) => {
+  const i = Math.floor(m) % 12, k = m - Math.floor(m);
+  return arr[i] + (arr[(i + 1) % 12] - arr[i]) * k;
 };
-const lerp = (a: number, b: number, t: number) => a + (b - a) * t;
-const temp = (z: number, t: number) => {
-  const ts = lerp(P.summer.ts, P.winter.ts, t), tb = lerp(P.summer.tb, P.winter.tb, t);
-  return tb + (ts - tb) * 0.5 * (1 - Math.tanh((z - 22) / 3.5));
+const W_T = 3.5, W_N = 4.5;
+const temp = (z: number, m: number) => {
+  const ts = at(TS, m), tb = at(TB, m);
+  return tb + (ts - tb) * 0.5 * (1 - Math.tanh((z - at(ZC, m)) / W_T));
 };
-const nitrate = (z: number, t: number) => {
-  const ns = lerp(P.summer.ns, P.winter.ns, t), nb = lerp(P.summer.nb, P.winter.nb, t);
-  return ns + (nb - ns) * 0.5 * (1 + Math.tanh((z - 26) / 4.5));
+const nitrate = (z: number, m: number) => {
+  const ns = at(NS, m), nb = at(NB, m);
+  return ns + (nb - ns) * 0.5 * (1 + Math.tanh((z - at(ZC, m) - 4) / W_N));
 };
 
 // plot frame in viewBox units; layer labels sit in a gutter to the right so they never cover a curve
 const W = 460, H = 392, X0 = 44, X1 = 318, Y0 = 44, Y1 = 352;
-const yOf = (z: number) => Y0 + (z / DEPTH) * (Y1 - Y0);
+const yOf = (z: number) => Y0 + (Math.min(Math.max(z, 0), DEPTH) / DEPTH) * (Y1 - Y0);
 const xT = (v: number) => X0 + (v / 20) * (X1 - X0);
 const xN = (v: number) => X0 + (v / 10) * (X1 - X0);
 const curve = (f: (z: number) => number, x: (v: number) => number) => {
@@ -33,68 +40,62 @@ const curve = (f: (z: number) => number, x: (v: number) => number) => {
   return d;
 };
 
-const READ = {
-  summer: "夏季：阳光把表层海水晒暖，暖水轻，浮在冷水上面。中间的温跃层像一块盖子挡住上下混合：表层的营养盐被浮游植物用光，底层的营养盐上不来。",
-  winter: "冬季：海面变冷、风浪变大，整根水柱从海面到海底被搅匀，水温和营养盐上下一致。营养盐重新回到有阳光的表层，为来年春季的水华备好原料。",
-};
+const PHASES: { from: number; to: number; text: string }[] = [
+  { from: 11, to: 14, text: "冬季：海面变冷、风浪变大，整根水柱从海面到海底被搅匀，水温和营养盐上下一致。营养盐重新回到有阳光的表层，为来年的水华备好原料。" },
+  { from: 2, to: 4, text: "春季：日照变强、风变弱，表层开始变暖、变轻，水柱开始分层。浮游植物留在阳光充足的表层迅速繁殖（春季水华），表层营养盐很快被用掉。" },
+  { from: 4, to: 8, text: "夏季：阳光把表层晒暖，暖水浮在冷水上面。温跃层像一块盖子挡住上下混合：表层的营养盐被浮游植物用光，底层的营养盐上不来。" },
+  { from: 8, to: 11, text: "秋季：海面降温、风暴增多，表层冷水变重下沉，混合层一点点加深、吃掉温跃层，底层的营养盐开始被翻到表层。" },
+];
+const phaseOf = (m: number) => PHASES.findIndex((p) => (m >= p.from && m < p.to) || (m + 12 >= p.from && m + 12 < p.to));
+const MONTHS = ["1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月", "12月"];
 
 export default function StratificationSketch() {
-  const [season, setSeason] = useState<Season>("summer");
-  const [t, setT] = useState(0); // 0 = summer, 1 = winter
+  const [m, setM] = useState(7); // mid-August
   const [hover, setHover] = useState<number | null>(null); // depth in m
-  const tRef = useRef(0);
   const svg = useRef<SVGSVGElement>(null);
 
-  useEffect(() => {
-    const to = season === "summer" ? 0 : 1, from = tRef.current;
-    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) { tRef.current = to; setT(to); return; }
-    let raf = 0; const start = performance.now();
-    const step = (now: number) => {
-      const k = Math.min(1, (now - start) / 650), e = k < 0.5 ? 2 * k * k : 1 - (-2 * k + 2) ** 2 / 2;
-      tRef.current = lerp(from, to, e); setT(tRef.current);
-      if (k < 1) raf = requestAnimationFrame(step);
-    };
-    raf = requestAnimationFrame(step);
-    return () => cancelAnimationFrame(raf);
-  }, [season]);
-
   const onMove = (e: React.PointerEvent) => {
-    const m = svg.current!.getScreenCTM();
-    if (!m) return;
-    const y = (e.clientY - m.f) / m.d; // screen → viewBox, correct even when the plot is letterboxed
+    const ctm = svg.current!.getScreenCTM();
+    if (!ctm) return;
+    const y = (e.clientY - ctm.f) / ctm.d; // screen → viewBox, correct even when the plot is letterboxed
     setHover(y >= Y0 && y <= Y1 ? ((y - Y0) / (Y1 - Y0)) * DEPTH : null);
   };
 
-  const s = 1 - t; // summer layers fade out as winter mixing fades in
-  const band = (z0: number, z1: number) => ({ x: X0, width: X1 - X0, y: yOf(z0), height: yOf(z1) - yOf(z0) });
-  const label = (z0: number, z1: number, title: string, sub: string, op: number) => (
+  // layers come from the profile itself: they fade in as the surface–bottom difference grows
+  const zc = at(ZC, m), dT = at(TS, m) - at(TB, m);
+  const strat = Math.min(1, Math.max(0, (dT - 0.8) / 2.5));
+  const top = Math.max(0, zc - 1.6 * W_T), bot = Math.min(DEPTH, zc + 1.6 * W_T);
+  const band = (z0: number, z1: number) => ({ x: X0, width: X1 - X0, y: yOf(z0), height: Math.max(0, yOf(z1) - yOf(z0)) });
+  // label centres, pushed apart so the three never overlap
+  const ly = [(yOf(0) + yOf(top)) / 2, (yOf(top) + yOf(bot)) / 2, (yOf(bot) + yOf(DEPTH)) / 2];
+  for (let i = 1; i < 3; i++) ly[i] = Math.max(ly[i], ly[i - 1] + 32);
+  for (let i = 1; i >= 0; i--) ly[i] = Math.min(ly[i], ly[i + 1] - 32);
+  const label = (y: number, title: string, sub: string, op: number) => (
     <g opacity={op} style={{ pointerEvents: "none" }}>
-      <text x={X1 + 12} y={(yOf(z0) + yOf(z1)) / 2 - 3} className="ss-layer">{title}</text>
-      <text x={X1 + 12} y={(yOf(z0) + yOf(z1)) / 2 + 12} className="ss-sub">{sub}</text>
+      <text x={X1 + 12} y={y - 3} className="ss-layer">{title}</text>
+      <text x={X1 + 12} y={y + 12} className="ss-sub">{sub}</text>
     </g>
   );
+  const phase = phaseOf(m);
 
   return (
     <figure className="ss">
-      <div className="ss-head">
-        <div className="ss-title">海水为什么夏天分层、冬天混合</div>
-        <Seg size="sm" value={season} onChange={setSeason} options={[["summer", "夏季"], ["winter", "冬季"]]} />
-      </div>
+      <div className="ss-title">海水为什么夏天分层、冬天混合</div>
       <svg ref={svg} viewBox={`0 0 ${W} ${H}`} className="ss-svg" onPointerMove={onMove} onPointerLeave={() => setHover(null)}
-        role="img" aria-label="水柱剖面示意：水温和硝酸盐随深度的变化">
+        role="img" aria-label={`水柱剖面示意（${MONTHS[Math.round(m) % 12]}）：水温和硝酸盐随深度的变化`}>
         {/* layers */}
-        <rect {...band(0, 17)} className="ss-surface" opacity={s} />
-        <rect {...band(17, 29)} className="ss-cline" opacity={s} />
-        <rect {...band(29, DEPTH)} className="ss-deep" opacity={s} />
-        <rect {...band(0, DEPTH)} className="ss-mixed" opacity={t} />
-        <g opacity={s}>
-          <line x1={X0} x2={X1} y1={yOf(17)} y2={yOf(17)} className="ss-edge" />
-          <line x1={X0} x2={X1} y1={yOf(29)} y2={yOf(29)} className="ss-edge" />
+        <rect {...band(0, DEPTH)} className="ss-mixed" />
+        <g opacity={strat}>
+          <rect {...band(0, top)} className="ss-surface" />
+          <rect {...band(top, bot)} className="ss-cline" />
+          <rect {...band(bot, DEPTH)} className="ss-deep" />
+          <line x1={X0} x2={X1} y1={yOf(top)} y2={yOf(top)} className="ss-edge" />
+          <line x1={X0} x2={X1} y1={yOf(bot)} y2={yOf(bot)} className="ss-edge" />
         </g>
-        {label(0, 17, "表层混合层", "被风浪搅匀，阳光充足", s)}
-        {label(17, 29, "温跃层", "水温骤降，挡住混合", s)}
-        {label(29, DEPTH, "底层", "冷而重，营养盐富集", s)}
-        {label(0, DEPTH, "整柱混合", "海面到海底一样冷", t)}
+        {label(ly[0], "表层混合层", "被风浪搅匀，阳光充足", strat)}
+        {label(ly[1], "温跃层", "水温骤降，挡住混合", strat)}
+        {label(ly[2], "底层", "冷而重，营养盐富集", strat)}
+        {label((Y0 + Y1) / 2, "整柱混合", "海面到海底一样冷", 1 - strat)}
 
         {/* temperature axis (top) */}
         {[0, 5, 10, 15, 20].map((v) => (
@@ -123,25 +124,35 @@ export default function StratificationSketch() {
         <text x={X0 + 6} y={Y1 - 7} className="ss-sub">海底 73 m</text>
 
         {/* profiles */}
-        <path d={curve((z) => nitrate(z, t), xN)} className="ss-line" stroke="var(--eco-nut)" />
-        <path d={curve((z) => temp(z, t), xT)} className="ss-line" stroke="var(--eco-phys)" />
-        <text x={xT(temp(62, t)) + 7} y={yOf(62)} className="ss-curve" fill="var(--eco-phys)">水温</text>
-        <text x={xN(nitrate(62, t)) - 7} y={yOf(62)} className="ss-curve" fill="var(--eco-nut)" textAnchor="end">硝酸盐</text>
+        <path d={curve((z) => nitrate(z, m), xN)} className="ss-line" stroke="var(--eco-nut)" />
+        <path d={curve((z) => temp(z, m), xT)} className="ss-line" stroke="var(--eco-phys)" />
+        <text x={xT(temp(62, m)) + 7} y={yOf(62)} className="ss-curve" fill="var(--eco-phys)">水温</text>
+        <text x={xN(nitrate(62, m)) - 7} y={yOf(62)} className="ss-curve" fill="var(--eco-nut)" textAnchor="end">硝酸盐</text>
 
         {hover !== null && (
           <g style={{ pointerEvents: "none" }}>
             <line x1={X0} x2={X1} y1={yOf(hover)} y2={yOf(hover)} className="ss-cursor" />
-            <circle cx={xT(temp(hover, t))} cy={yOf(hover)} r={3.5} fill="var(--eco-phys)" />
-            <circle cx={xN(nitrate(hover, t))} cy={yOf(hover)} r={3.5} fill="var(--eco-nut)" />
+            <circle cx={xT(temp(hover, m))} cy={yOf(hover)} r={3.5} fill="var(--eco-phys)" />
+            <circle cx={xN(nitrate(hover, m))} cy={yOf(hover)} r={3.5} fill="var(--eco-nut)" />
           </g>
         )}
       </svg>
+
+      <div className="ss-month">
+        <input type="range" min={0} max={11.95} step={0.05} value={m} onChange={(e) => setM(+e.target.value)} aria-label="月份" />
+        <div className="ss-month-ticks">
+          {MONTHS.map((t, i) => <button key={t} type="button" className={Math.round(m) % 12 === i ? "on" : ""} onClick={() => setM(i)}>{t}</button>)}
+        </div>
+      </div>
       <div className="ss-readout">
         {hover === null
-          ? <span className="soft">把鼠标移到图上，读出任一深度的水温和硝酸盐</span>
-          : <><b>{hover.toFixed(0)} m</b>　<span style={{ color: "var(--eco-phys)" }}>水温 {temp(hover, t).toFixed(1)} °C</span>　<span style={{ color: "var(--eco-nut)" }}>硝酸盐 {nitrate(hover, t).toFixed(1)} mmol/m³</span></>}
+          ? <span className="soft">拖动月份看分层怎样形成和消失，鼠标移到图上可读数</span>
+          : <><b>{MONTHS[Math.round(m) % 12]} · {hover.toFixed(0)} m</b>　<span style={{ color: "var(--eco-phys)" }}>水温 {temp(hover, m).toFixed(1)} °C</span>　<span style={{ color: "var(--eco-nut)" }}>硝酸盐 {nitrate(hover, m).toFixed(1)} mmol/m³</span></>}
       </div>
-      <figcaption className="ss-read">{READ[season]}</figcaption>
+      {/* every phase's text sits in the same grid cell, so the block keeps the height of the longest one */}
+      <figcaption className="ss-read">
+        {PHASES.map((p, i) => <span key={i} className={i === phase ? "on" : ""} aria-hidden={i !== phase}>{p.text}</span>)}
+      </figcaption>
       <div className="ss-note">曲线形状为示意，量级参照北海中部（水深 73 m）。Shoal 用 GOTM 水柱模型逐时算出真实的分层与混合。</div>
     </figure>
   );

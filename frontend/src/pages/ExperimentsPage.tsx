@@ -74,83 +74,159 @@ export default function ExperimentsPage() {
         </>
       }>
         {sel === "__all__" ? <AllRuns runs={runs.data ?? []} jobFor={jobFor} analyze={analyze} onFile={setFile} reload={runs.reload} pid={p.id} />
-          : exp ? (
-            <>
-              <div className="toolbar">
-                <b style={{ color: "var(--fg-strong)", fontSize: 14 }} className="ellipsis">{exp.name}</b>
-                <span className="grow" />
-                {(() => {
-                  // once every item has a finished run, the next step is reading the results, not re-running
-                  const allDone = exp.items.length > 0 && exp.items.every((it: any) => latest(it.config_id)?.status === "done");
-                  const anyDone = exp.items.some((it: any) => latest(it.config_id)?.status === "done");
-                  return <>
-                    <Btn size="sm" variant={allDone ? "primary" : undefined} icon="graph-line" disabled={!anyDone} data-guide={allDone ? "exp-compare-ready" : undefined}
-                      onClick={() => analyze(baselineFirst(exp).map((it: any) => latest(it.config_id)).filter((r: any) => r?.status === "done").map((r: any) => r.id))}>对比结果</Btn>
-                    <Btn size="sm" icon="edit" onClick={() => setEdit(exp)}>编辑</Btn>
-                    <div className="divider" />
-                    <Btn size="sm" variant={allDone ? undefined : "primary"} icon="run-all" data-guide={allDone ? undefined : "exp-run"} onClick={async () => {
-                      // configurations shared with other experiments may already have a finished run: start only the rest
-                      const todo = exp.items.filter((it: any) => latest(it.config_id)?.status !== "done").map((it: any) => it.config_id);
-                      if (!allDone) start(exp, todo.length < exp.items.length ? todo : undefined);
-                      else if (await ask(`这组实验的 ${exp.items.length} 个配置都已经算完。再全部运行一遍会新增一批运行记录（旧的保留），确定吗？`, { ok: "重新运行" })) start(exp);
-                    }}>{allDone ? "重新全部运行" : anyDone ? "运行其余配置" : "全部运行"}</Btn>
-                  </>;
-                })()}
-              </div>
-              <div className="split-scroll">
-                <div style={{ padding: "14px 16px 4px" }}>
-                  <div className="muted">{exp.description}</div>
-                  {exp.baseline && exp.items.length > 1 && <div className="small" style={{ marginTop: 4 }}>基准：<b>{exp.items.find((i: any) => i.config_id === exp.baseline)?.label ?? "—"}</b><span className="soft">　其余配置都和它比较</span></div>}
-                  {exp.paper && <div className="soft small" style={{ fontStyle: "italic", marginTop: 3 }}>{exp.paper}</div>}
-                </div>
-                <table className="table" style={{ marginTop: 8 }} data-guide="exp-table">
-                  <thead><tr><th style={{ width: "34%" }}>配置</th><th>宿主 · 高营养级</th><th style={{ width: 280 }}>最近一次运行</th><th style={{ width: 120 }} /></tr></thead>
-                  <tbody>
-                    {exp.items.map((it: any, i: number) => {
-                      const c = configs.data?.find((x) => x.id === it.config_id);
-                      const r = latest(it.config_id);
-                      const j = r && jobFor(r.id);
-                      const st = r ? statusOf(r) : null;
-                      return (
-                        <tr key={it.config_id}>
-                          <td>
-                            <div className="row" style={{ alignItems: "flex-start" }}>
-                              <span className={`badge ${it.config_id === exp.baseline ? "solid" : ""}`} style={{ minWidth: 22, justifyContent: "center" }} data-tip={it.config_id === exp.baseline ? "基准：其余配置都和它比较" : undefined}>{it.config_id === exp.baseline ? "基准" : i + 1}</span>
-                              <div><div className="strong" style={{ fontWeight: 500 }}>{it.label}</div>{c?.description && <div className="sub">{c.description}</div>}</div>
-                            </div>
-                          </td>
-                          <td className="small">{c ? <><span className="tag">{HOST_LABEL[c.spec.host]}</span> <span className="tag">{HTL_LABEL[c.spec.htl.kind]}</span></> : <span className="danger-text">配置已删除</span>}</td>
-                          <td>
-                            {!r ? <span className="soft">未运行</span> : (
-                              <div className="col" style={{ gap: 4 }}>
-                                <div className="row"><StatusBadge status={st!} /><span className="soft small num">{(r.created || "").slice(5, 16).replace("T", " ")}</span>{r.elapsed && <span className="soft small num">· {r.elapsed}s</span>}</div>
-                                {(st === "running" || st === "queued") && <div className="row"><Progress value={j?.progress ?? 0} style={{ flex: 1 }} /><span className="soft small num">{Math.round((j?.progress ?? 0) * 100)}%</span></div>}
-                                {st === "failed" && <div className="danger-text small ellipsis" title={r.error ?? j?.error}>{String(r.error ?? j?.error ?? "").split("\n")[0]}</div>}
-                              </div>
-                            )}
-                          </td>
-                          <td className="actions">
-                            <IconBtn icon="play" title="运行该配置" onClick={() => start(exp, [it.config_id])} />
-                            <IconBtn icon="graph-line" title="分析结果" disabled={r?.status !== "done"} onClick={() => analyze([r.id])} />
-                            <IconBtn icon="output" title="查看日志" disabled={!r} onClick={() => setFile({ rid: r.id, name: "gotm.log" })} />
-                          </td>
-                        </tr>
-                      );
-                    })}
-                  </tbody>
-                </table>
-                {exp.scan2d && exp.items.every((it: any) => latest(it.config_id)?.status === "done") && (
-                  <div style={{ padding: "18px 16px" }}><PhaseMap exp={exp} runs={exp.items.map((it: any) => ({ item: it, run: latest(it.config_id) }))} /></div>
-                )}
-              </div>
-            </>
-          ) : exps.loading ? <Loading /> : <Empty icon="beaker" title="还没有实验" action={<Btn icon="add" onClick={() => setCreating(true)}>新实验…</Btn>} />}
+          : exp ? <ExperimentView exp={exp} configs={configs.data ?? []} latest={latest} statusOf={statusOf} jobFor={jobFor}
+              onRun={(only) => start(exp, only)} onAnalyze={analyze} onEdit={() => setEdit(exp)} onFile={setFile} />
+          : exps.loading ? <Loading /> : <Empty icon="beaker" title="还没有实验" action={<Btn icon="add" onClick={() => setCreating(true)}>新实验…</Btn>} />}
       </Split>
       {edit && <ExpEditor exp={edit} configs={configs.data ?? []} onClose={() => setEdit(null)} onSaved={() => { setEdit(null); exps.reload(); }} />}
       {file && <FileViewer pid={p.id} rid={file.rid} name={file.name} onClose={() => setFile(null)} />}
       {creating && <NewExperiment configs={configs.data ?? []} exps={exps.data ?? []} onScan={() => { setCreating(false); setScan(true); }} onPick={() => { setCreating(false); setEdit({ name: "新实验", description: "", items: [] }); }}
         onClose={() => setCreating(false)} onCreated={(eid) => { setCreating(false); exps.reload(); configs.reload(); runs.reload(); if (eid) setSel(eid); }} />}
       {scan && <ScanModal configs={configs.data ?? []} onClose={() => setScan(false)} onCreated={(e) => { setScan(false); exps.reload(); configs.reload(); setSel(e.id); runs.reload(); }} />}
+    </div>
+  );
+}
+
+// ------------------------------------------------------------- one experiment
+const SHORT: Record<string, string> = { macrobenthos: "大型底栖", fish1: "鱼 1", fish2: "鱼 2" };
+type Change = { kind: "add" | "remove" | "change"; text: string; minor?: boolean };
+const fmt = (v: any) => (typeof v === "number" ? +v.toPrecision(4) : String(v));
+
+/** What a configuration changes relative to the baseline, in words a beginner can read.
+ *  Settings the app adjusts automatically alongside a change (closure terms) are marked minor. */
+export function specDiff(base: any, spec: any): Change[] {
+  if (!base || !spec) return [];
+  const out: Change[] = [];
+  const bh = base.htl ?? {}, h = spec.htl ?? {};
+  if (base.host !== spec.host) out.push({ kind: "change", text: `宿主 ${HOST_LABEL[base.host] ?? base.host} → ${HOST_LABEL[spec.host] ?? spec.host}` });
+  const groups = (x: any) => (x?.kind === "e2e" ? Object.keys(SHORT).filter((g) => x.e2e?.[g]) : []);
+  if (bh.kind !== h.kind && !(bh.kind !== "mizer" && h.kind !== "mizer")) out.push({ kind: "change", text: `高营养级 ${HTL_LABEL[bh.kind]} → ${HTL_LABEL[h.kind]}` });
+  else {
+    const a = groups(bh), b = groups(h);
+    for (const g of b) if (!a.includes(g)) out.push({ kind: "add", text: SHORT[g] });
+    for (const g of a) if (!b.includes(g)) out.push({ kind: "remove", text: SHORT[g] });
+  }
+  if (bh.kind === "mizer" && h.kind === "mizer" && (bh.mizer?.feedback !== false) !== (h.mizer?.feedback !== false))
+    out.push({ kind: "change", text: h.mizer?.feedback !== false ? "单向 → 双向耦合" : "双向 → 单向耦合" });
+  if (bh.kind === "e2e" && h.kind === "e2e") {
+    for (const k of ["engine", "corrected"]) if (bh.e2e?.[k] !== h.e2e?.[k]) out.push({ kind: "change", text: `E2E ${k} ${fmt(bh.e2e?.[k])} → ${fmt(h.e2e?.[k])}` });
+    const gs = new Set([...Object.keys(bh.e2e?.params ?? {}), ...Object.keys(h.e2e?.params ?? {})]);
+    for (const g of gs) {
+      const pa = bh.e2e?.params?.[g] ?? {}, pb = h.e2e?.params?.[g] ?? {};
+      for (const k of new Set([...Object.keys(pa), ...Object.keys(pb)])) if (pa[k] !== pb[k]) out.push({ kind: "change", text: `${g}.${k} ${pa[k] === undefined ? "默认" : fmt(pa[k])} → ${pb[k] === undefined ? "默认" : fmt(pb[k])}` });
+    }
+  }
+  if (bh.kind === "mizer" && h.kind === "mizer") {
+    const pa = bh.mizer?.params ?? {}, pb = h.mizer?.params ?? {};
+    for (const k of new Set([...Object.keys(pa), ...Object.keys(pb)])) if (pa[k] !== pb[k]) out.push({ kind: "change", text: `MIZER ${k} ${pa[k] === undefined ? "默认" : fmt(pa[k])} → ${pb[k] === undefined ? "默认" : fmt(pb[k])}` });
+  }
+  const structural = out.length > 0;
+  const bl = base.ltl ?? {}, l = spec.ltl ?? {};
+  if (bl.zoo_mortality_factor !== l.zoo_mortality_factor) out.push({ kind: "change", text: `浮游动物死亡率 ×${fmt(bl.zoo_mortality_factor)} → ×${fmt(l.zoo_mortality_factor)}`, minor: structural });
+  if (bl.z4_cannibalism !== l.z4_cannibalism) out.push({ kind: l.z4_cannibalism ? "add" : "remove", text: "Z4 同类相食项", minor: structural });
+  if (bl.z4_basal_mortality !== l.z4_basal_mortality) out.push({ kind: l.z4_basal_mortality ? "add" : "remove", text: "Z4 基础死亡项", minor: structural });
+  const ov = (x: any) => Object.fromEntries((x.overrides ?? []).map((o: any) => [o.path, o.value]));
+  const oa = ov(base), ob = ov(spec);
+  for (const k of new Set([...Object.keys(oa), ...Object.keys(ob)])) if (oa[k] !== ob[k]) out.push({ kind: "change", text: `${k.split("/").slice(-1)[0]} ${oa[k] === undefined ? "默认" : fmt(oa[k])} → ${ob[k] === undefined ? "默认" : fmt(ob[k])}` });
+  return out;
+}
+
+function ExperimentView({ exp, configs, latest, statusOf, jobFor, onRun, onAnalyze, onEdit, onFile }: {
+  exp: any; configs: any[]; latest: (cid: string) => any; statusOf: (r: any) => string; jobFor: (rid: string) => any;
+  onRun: (only?: string[]) => void; onAnalyze: (ids: string[]) => void; onEdit: () => void; onFile: (f: { rid: string; name: string }) => void;
+}) {
+  const items = baselineFirst(exp);
+  // without a stated baseline the first item is the reference, as the ladder below marks it
+  const baseCfg = configs.find((c) => c.id === (exp.baseline || items[0]?.config_id));
+  const st = items.map((it: any) => { const r = latest(it.config_id); return r ? statusOf(r) : "none"; });
+  const n = items.length, done = st.filter((s: string) => s === "done").length, active = st.filter((s: string) => s === "running" || s === "queued").length, failed = st.filter((s: string) => s === "failed").length;
+  // once every item has a finished run, the next step is reading the results, not re-running
+  const allDone = n > 0 && done === n, anyDone = done > 0;
+  const lastRun = items.map((it: any) => latest(it.config_id)?.created).filter(Boolean).sort().pop();
+  const compare = () => onAnalyze(items.map((it: any) => latest(it.config_id)).filter((r: any) => r?.status === "done").map((r: any) => r.id));
+  const runAll = async () => {
+    // configurations shared with other experiments may already have a finished run: start only the rest
+    const todo = items.filter((it: any) => latest(it.config_id)?.status !== "done").map((it: any) => it.config_id);
+    if (!allDone) onRun(todo.length < n ? todo : undefined);
+    else if (await ask(`这组实验的 ${n} 个配置都已经算完。再全部运行一遍会新增一批运行记录（旧的保留），确定吗？`, { ok: "重新运行" })) onRun();
+  };
+  const next = allDone ? <>全部算完。点<b>对比结果</b>，看每个配置相对基准变了多少、为什么。</>
+    : active ? <>正在计算 {active} 个配置，算完会自动更新。下方状态栏也能看到进度。</>
+    : failed ? <>{failed} 个配置运行失败，看该行的日志找原因，修好后可以单独重跑。</>
+    : anyDone ? <>还有 {n - done} 个配置没算。点<b>运行其余配置</b>，已经算过的不会重算。</>
+    : <>还没有运行。点<b>全部运行</b>，所有配置会并行计算。</>;
+
+  return (
+    <div className="split-scroll">
+      <div className="xp">
+        <header className="xp-head">
+          <div className="grow">
+            <h2>{exp.name}</h2>
+            {exp.description && <p>{exp.description}</p>}
+            {exp.paper && <p className="xp-cite">{exp.paper}</p>}
+          </div>
+          <div className="xp-actions">
+            <Btn icon="edit" onClick={onEdit}>编辑</Btn>
+            {allDone ? <>
+              <Btn icon="run-all" onClick={runAll}>重新运行</Btn>
+              <Btn variant="primary" icon="graph-line" data-guide="exp-compare-ready" onClick={compare}>对比结果</Btn>
+            </> : <>
+              <Btn icon="graph-line" disabled={!anyDone} onClick={compare}>对比结果</Btn>
+              <Btn variant="primary" icon="run-all" data-guide="exp-run" onClick={runAll}>{anyDone ? "运行其余配置" : "全部运行"}</Btn>
+            </>}
+          </div>
+        </header>
+
+        <div className="xp-progress">
+          <div className="xp-bar">{st.map((s: string, i: number) => <i key={i} className={s} />)}</div>
+          <span><b>{done}</b> / {n} 已算完{active ? ` · ${active} 进行中` : ""}{failed ? ` · ${failed} 失败` : ""}{lastRun ? ` · 最近一次 ${lastRun.slice(5, 16).replace("T", " ")}` : ""}</span>
+        </div>
+
+        <section className="xp-section">
+          <h3>{n > 1 ? "只差一处" : "配置"}</h3>
+          <p className="xp-lead">{n > 1 ? "每个配置和基准只差右边标出的那一处，同一片海、同样的天气，所以结果里的差别只能来自它。" : "这组实验只有一个配置，它是其他实验的参照。"}</p>
+          <div className="xp-ladder" data-guide="exp-table">
+            {items.map((it: any, i: number) => {
+              const c = configs.find((x) => x.id === it.config_id);
+              const isBase = it.config_id === exp.baseline || (!exp.baseline && i === 0);
+              const r = latest(it.config_id), j = r && jobFor(r.id), s = r ? statusOf(r) : null;
+              const diff = isBase ? [] : specDiff(baseCfg?.spec, c?.spec);
+              return (
+                <div key={it.config_id} className={`xp-row ${isBase ? "base" : ""}`}>
+                  <div className="xp-mark">{isBase ? <span className="xp-pill">基准</span> : <span className="xp-num">{i}</span>}</div>
+                  <div className="xp-name">
+                    <div className="t">{it.label}</div>
+                    {c?.description && <div className="d">{c.description}</div>}
+                  </div>
+                  <div className="xp-diff">
+                    {!c ? <span className="danger-text">配置已删除</span>
+                      : isBase ? <span className="xp-comp">{HOST_LABEL[c.spec.host]} · {HTL_LABEL[c.spec.htl.kind]}{c.spec.htl.kind === "e2e" ? `（${Object.keys(SHORT).filter((g) => c.spec.htl.e2e?.[g]).map((g) => SHORT[g]).join("、") || "无类群"}）` : c.spec.htl.kind === "mizer" ? (c.spec.htl.mizer?.feedback === false ? "（单向）" : "（双向）") : ""}</span>
+                      : !diff.length ? <span className="soft">和基准相同</span>
+                      : diff.map((d, k) => <span key={k} className={`xp-chg ${d.kind} ${d.minor ? "minor" : ""}`} data-tip={d.minor ? "随上面的改动自动调整，避免重复计算" : undefined}>{d.kind === "add" ? "+ " : d.kind === "remove" ? "− " : ""}{d.text}</span>)}
+                  </div>
+                  <div className="xp-status">
+                    {!r ? <span className="soft">未运行</span> : <>
+                      <div className="row"><StatusBadge status={s!} /><span className="soft small num">{(r.created || "").slice(5, 16).replace("T", " ")}{r.elapsed ? ` · ${r.elapsed}s` : ""}</span></div>
+                      {(s === "running" || s === "queued") && <div className="row"><Progress value={j?.progress ?? 0} style={{ flex: 1 }} /><span className="soft small num">{Math.round((j?.progress ?? 0) * 100)}%</span></div>}
+                      {s === "failed" && <div className="danger-text small ellipsis" title={r.error ?? j?.error}>{String(r.error ?? j?.error ?? "").split("\n")[0]}</div>}
+                    </>}
+                  </div>
+                  <div className="xp-acts">
+                    <IconBtn icon="play" title="只运行这个配置" onClick={() => onRun([it.config_id])} />
+                    <IconBtn icon="graph-line" title="分析这次运行" disabled={r?.status !== "done"} onClick={() => onAnalyze([r.id])} />
+                    <IconBtn icon="output" title="查看日志" disabled={!r} onClick={() => onFile({ rid: r.id, name: "gotm.log" })} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="xp-next"><Icon name={allDone ? "pass" : active ? "loading" : failed ? "warning" : "info"} spin={!allDone && active > 0} /><span>{next}</span></div>
+        </section>
+
+        {exp.scan2d && allDone && (
+          <section className="xp-section"><PhaseMap exp={exp} runs={exp.items.map((it: any) => ({ item: it, run: latest(it.config_id) }))} /></section>
+        )}
+      </div>
     </div>
   );
 }
